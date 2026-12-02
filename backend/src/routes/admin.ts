@@ -932,6 +932,44 @@ router.delete('/participantes/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
+// POST /api/admin/cohortes — crea una cohorte desde cero.
+// El id y la etiqueta siguen el patrón de las existentes ("fs-25-27" /
+// "MBA FS 25-27") para que el orden de la pantalla y los filtros la reconozcan.
+// Los 13 hitos vacíos los siembra el trigger trg_seed_cohorte_hitos
+// (08_cohorte_hitos.sql); las fechas operativas se configuran después en Editar.
+const dosDigitos = z.string().regex(/^\d{2}$/);
+const crearCohorteSchema = z.object({
+  modalidad: z.enum(['fs', 'int']),
+  anio_inicio: dosDigitos,
+  anio_fin: dosDigitos,
+  fecha_inicio: z.string().date(),
+  fecha_fin: z.string().date(),
+  activa: z.boolean().default(true),
+}).refine((d) => Number(d.anio_fin) > Number(d.anio_inicio), {
+  message: 'El año final debe ser mayor que el inicial', path: ['anio_fin'],
+}).refine((d) => d.fecha_fin >= d.fecha_inicio, {
+  message: 'La fecha de fin no puede ser anterior a la de inicio', path: ['fecha_fin'],
+});
+router.post('/cohortes', async (req, res) => {
+  const parsed = crearCohorteSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID', details: parsed.error.issues });
+  const d = parsed.data;
+  const id = `${d.modalidad}-${d.anio_inicio}-${d.anio_fin}`;
+  const etiqueta = `MBA ${d.modalidad.toUpperCase()} ${d.anio_inicio}-${d.anio_fin}`;
+
+  const { data: existe } = await supabaseAdmin.from('cohortes').select('id').eq('id', id).maybeSingle();
+  if (existe) return res.status(409).json({ error: 'COHORTE_YA_EXISTE', id });
+
+  const { error } = await supabaseAdmin.from('cohortes').insert({
+    id, etiqueta, fecha_inicio: d.fecha_inicio, fecha_fin: d.fecha_fin, activa: d.activa,
+  });
+  if (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'COHORTE_YA_EXISTE', id });
+    return res.status(500).json({ error: error.message });
+  }
+  res.status(201).json({ ok: true, id, etiqueta });
+});
+
 // DELETE /api/admin/cohortes/:id — solo si no tiene participantes ni equipos
 router.delete('/cohortes/:id', async (req, res) => {
   const id = req.params.id;

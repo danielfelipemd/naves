@@ -188,6 +188,33 @@ export default function Cohortes() {
     }
   }
 
+  // --- Crear cohorte desde cero ------------------------------------------
+  const nuevaVacia = { modalidad: 'fs' as 'fs' | 'int', anio_inicio: '', anio_fin: '', fecha_inicio: '', fecha_fin: '', activa: true };
+  const [nueva, setNueva] = useState<typeof nuevaVacia | null>(null);
+  const [creando, setCreando] = useState(false);
+  const idNueva = nueva && /^\d{2}$/.test(nueva.anio_inicio) && /^\d{2}$/.test(nueva.anio_fin)
+    ? `MBA ${nueva.modalidad.toUpperCase()} ${nueva.anio_inicio}-${nueva.anio_fin}` : null;
+
+  async function crearCohorte() {
+    if (!nueva) return;
+    setMsg(null);
+    if (!idNueva) { setMsg({ kind: 'err', text: 'Escribe los años con dos dígitos (por ejemplo 25 y 27).' }); return; }
+    if (Number(nueva.anio_fin) <= Number(nueva.anio_inicio)) { setMsg({ kind: 'err', text: 'El año final debe ser mayor que el inicial.' }); return; }
+    if (!nueva.fecha_inicio || !nueva.fecha_fin) { setMsg({ kind: 'err', text: 'Indica la fecha de inicio y de fin.' }); return; }
+    if (nueva.fecha_fin < nueva.fecha_inicio) { setMsg({ kind: 'err', text: 'La fecha de fin no puede ser anterior a la de inicio.' }); return; }
+    setCreando(true);
+    try {
+      const r = await api.post('/admin/cohortes', nueva);
+      setMsg({ kind: 'ok', text: `Cohorte ${r.data?.etiqueta ?? idNueva} creada con sus 13 hitos. Ábrela con «Editar →» para poner las fechas.` });
+      setNueva(null);
+      await load();
+    } catch (e: any) {
+      setMsg({ kind: 'err', text: formatBackendError(e) });
+    } finally {
+      setCreando(false);
+    }
+  }
+
   async function eliminar(c: Cohorte) {
     if (c.participantes_count > 0 || c.equipos_count > 0) {
       setMsg({ kind: 'err', text: `No se puede borrar "${c.etiqueta}": tiene ${c.participantes_count} participante(s) y ${c.equipos_count} equipo(s). Bórralos primero.` });
@@ -222,6 +249,59 @@ export default function Cohortes() {
       {msg && (
         <div className={`rounded border-l-4 px-4 py-3 text-sm mb-6 ${msg.kind === 'ok' ? 'border-inalde-blue bg-blue-50' : 'border-inalde-red bg-red-50'}`}>
           {msg.text}
+        </div>
+      )}
+
+      {!nueva ? (
+        <div className="mb-6">
+          <button onClick={() => { setNueva(nuevaVacia); setMsg(null); }} className="btn-inalde-primary !py-2 !px-4 !text-xs">
+            + Nueva cohorte
+          </button>
+        </div>
+      ) : (
+        <div className="border border-inalde-gray-light rounded p-4 mb-6 space-y-4">
+          <h2 className="font-primary font-bold text-xs tracking-wider uppercase text-inalde-text">Nueva cohorte</h2>
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-primary font-semibold text-[11px] tracking-wider uppercase text-inalde-gray mb-1">Modalidad</label>
+              <select value={nueva.modalidad} onChange={(e) => setNueva({ ...nueva, modalidad: e.target.value as 'fs' | 'int' })} className="input-inalde !py-2">
+                <option value="fs">Fin de Semana (FS)</option>
+                <option value="int">Intensivo (INT)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-primary font-semibold text-[11px] tracking-wider uppercase text-inalde-gray mb-1">Año inicial (2 dígitos)</label>
+              <input inputMode="numeric" maxLength={2} placeholder="25" value={nueva.anio_inicio}
+                onChange={(e) => setNueva({ ...nueva, anio_inicio: e.target.value.replace(/\D/g, '') })} className="input-inalde !py-2" />
+            </div>
+            <div>
+              <label className="block font-primary font-semibold text-[11px] tracking-wider uppercase text-inalde-gray mb-1">Año final (2 dígitos)</label>
+              <input inputMode="numeric" maxLength={2} placeholder="27" value={nueva.anio_fin}
+                onChange={(e) => setNueva({ ...nueva, anio_fin: e.target.value.replace(/\D/g, '') })} className="input-inalde !py-2" />
+            </div>
+            <div>
+              <label className="block font-primary font-semibold text-[11px] tracking-wider uppercase text-inalde-gray mb-1">Inicio del proceso NAVES</label>
+              <input type="date" value={nueva.fecha_inicio} onChange={(e) => setNueva({ ...nueva, fecha_inicio: e.target.value })} className="input-inalde !py-2" />
+            </div>
+            <div>
+              <label className="block font-primary font-semibold text-[11px] tracking-wider uppercase text-inalde-gray mb-1">Fin del proceso NAVES</label>
+              <input type="date" value={nueva.fecha_fin} onChange={(e) => setNueva({ ...nueva, fecha_fin: e.target.value })} className="input-inalde !py-2" />
+            </div>
+            <label className="flex items-center gap-2 text-sm sm:mt-6">
+              <input type="checkbox" checked={nueva.activa} onChange={(e) => setNueva({ ...nueva, activa: e.target.checked })} />
+              Cohorte activa
+            </label>
+          </div>
+          <p className="text-xs text-inalde-gray">
+            {idNueva ? <>Se creará <strong className="text-inalde-text">{idNueva}</strong> con sus 13 hitos vacíos. Las fechas operativas y del cronograma se ponen después con «Editar →».</>
+              : 'El nombre se arma solo con la modalidad y los años (por ejemplo MBA FS 25-27).'}
+          </p>
+          <div className="flex gap-3 justify-end">
+            <button onClick={() => setNueva(null)} className="text-sm text-inalde-gray hover:text-inalde-text">Cancelar</button>
+            <button onClick={crearCohorte} disabled={creando} className="btn-inalde-primary !py-2 !px-4 !text-xs disabled:opacity-60">
+              {creando ? 'Creando…' : 'Crear cohorte'}
+            </button>
+          </div>
         </div>
       )}
 
