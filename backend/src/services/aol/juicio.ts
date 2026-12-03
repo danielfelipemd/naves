@@ -112,14 +112,14 @@ export async function juzgar(
   const modelo = opts.modelo ?? config.anthropic.aolModel;
   const forzado = admiteToolForzado(modelo);
 
-  const instruccion =
+  // Todo lo que no cambia entre la primera pasada y el reintento: va cacheado.
+  const extractos =
 `Califique este trabajo NAVES siguiendo EXACTAMENTE el cerebro del sistema (documento del system prompt, versión ${cerebro.version}).
 
 REGLAS INQUEBRANTABLES:
 - Solo puede usar lo que está en los extractos de abajo. Si algo no está, dígalo y baje el puntaje. NUNCA invente citas: cada campo "evidencia" debe ser una cita textual copiada carácter a carácter de los extractos.
 - La "sugerencia" es obligatoria si el puntaje es 1 o 2 (cadena vacía "" si es 3).
 - El "parrafo" sigue las reglas de la sección 7 del cerebro (5-8 frases, los 6 traits en orden, alertas del modelo financiero, cierre con total/18 y on/below standard, calificación siempre "sugerida").
-${reintentoCitas?.length ? `\nSEGUNDA PASADA: estas evidencias NO se encontraron literalmente en los extractos y fueron rechazadas — rehágalas con una cita EXACTA del extracto o baje la confianza a "baja": ${reintentoCitas.join(', ')}.\n` : ''}
 RESULTADO DEL QUICK SCREEN (determinístico, ya computado — no lo recalcule):
 ${JSON.stringify(quick)}
 
@@ -128,6 +128,11 @@ ${paquetes}
 
 EXTRACTOS DEL MODELO FINANCIERO (hoja!celda):
 ${extractosExcel}`;
+
+  // Lo que cambia en el reintento R1 va aparte, después del bloque cacheado.
+  const cola = reintentoCitas?.length
+    ? `SEGUNDA PASADA: estas evidencias NO se encontraron literalmente en los extractos y fueron rechazadas — rehágalas con una cita EXACTA del extracto o baje la confianza a "baja": ${reintentoCitas.join(', ')}.`
+    : 'Califique ahora el trabajo.';
 
   const resp = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -150,10 +155,17 @@ ${extractosExcel}`;
       }],
       tool_choice: forzado ? { type: 'tool', name: HERRAMIENTA } : { type: 'auto' },
       ...(forzado ? {} : { output_config: { effort: config.anthropic.aolEffort }, fallbacks: 'default' }),
+      // Los extractos (~57.000 tokens) van en un bloque cacheado: si R1 obliga
+      // a rehacer citas, el reintento los lee de caché (10 % del precio) en vez
+      // de pagarlos completos otra vez. Lo variable (la lista de citas
+      // rechazadas) va después, en otro bloque.
       messages: [{
         role: 'user',
-        content: forzado ? instruccion
-          : `${instruccion}\n\nEntregue la calificación llamando a la herramienta ${HERRAMIENTA}; no responda en texto.`,
+        content: [
+          { type: 'text', text: extractos, cache_control: { type: 'ephemeral' } },
+          { type: 'text', text: forzado ? cola
+            : `${cola}\n\nEntregue la calificación llamando a la herramienta ${HERRAMIENTA}; no responda en texto.` },
+        ],
       }],
     }),
   });

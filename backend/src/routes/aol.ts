@@ -29,7 +29,7 @@ const soloAdmin = [requireAuth(), requireRole('super_admin')];
 // así que NO se puede resolver dentro del request. El POST dispara la corrida en
 // segundo plano y el cliente sondea GET .../estado. Tras un reinicio del proceso el
 // mapa se vacía (estado 'inactivo') y el cliente simplemente recarga la pantalla.
-type JobAnalisis = { estado: 'procesando' | 'listo' | 'error'; error?: string; bloqueado?: boolean };
+type JobAnalisis = { estado: 'procesando' | 'listo' | 'error'; error?: string; bloqueado?: boolean; reutilizado?: boolean };
 const analisisJobs = new Map<string, JobAnalisis>();
 
 // Nombre legible del usuario que firma (para medicion.autor / aol_calificacion.autor).
@@ -133,8 +133,12 @@ router.post('/analizar/:proyectoId', ...soloAdmin, async (req: AuthenticatedRequ
   }
   analisisJobs.set(id, { estado: 'procesando' });
   // Fire-and-forget: el resultado (o el error) queda en el mapa para el sondeo.
-  void analizarProyecto(id)
-    .then((r) => analisisJobs.set(id, { estado: 'listo', bloqueado: r.bloqueado }))
+  // forzar: volver a pagar el análisis aunque los archivos no hayan cambiado.
+  // Sin él, un trabajo ya analizado con los mismos archivos y el mismo cerebro
+  // reutiliza el análisis guardado (ver analizarProyecto).
+  const forzar = req.body?.forzar === true;
+  void analizarProyecto(id, { forzar })
+    .then((r) => analisisJobs.set(id, { estado: 'listo', bloqueado: r.bloqueado, reutilizado: r.reutilizado }))
     .catch((e: any) => analisisJobs.set(id, { estado: 'error', error: e?.message ?? 'ANALISIS_FALLO' }));
   res.status(202).json({ estado: 'procesando' });
 });
@@ -146,7 +150,7 @@ router.post('/analizar/:proyectoId', ...soloAdmin, async (req: AuthenticatedRequ
 router.get('/analizar/:proyectoId/estado', ...soloAdmin, async (req: AuthenticatedRequest, res) => {
   const j = analisisJobs.get(req.params.proyectoId);
   if (!j) return res.json({ estado: 'inactivo' });
-  res.json({ estado: j.estado, error: j.error ?? null, bloqueado: j.bloqueado ?? false });
+  res.json({ estado: j.estado, error: j.error ?? null, bloqueado: j.bloqueado ?? false, reutilizado: j.reutilizado ?? false });
 });
 
 // GET /api/aol/calificar/:proyectoId — datos para la pantalla Calificar (§8):

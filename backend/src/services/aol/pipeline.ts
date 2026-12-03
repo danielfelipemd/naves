@@ -219,7 +219,9 @@ export async function analizarBuffers(bpPdf: Buffer, modeloXlsx: Buffer, opts: O
 
 // Descarga los archivos del trabajo, corre el pipeline y guarda aol_analisis.
 // Invalida (descarta) el análisis previo si cambió el hash de los archivos.
-export async function analizarProyecto(proyectoId: string): Promise<{ analisis_id: number | null; quick: QuickScreen; bloqueado: boolean }> {
+export async function analizarProyecto(
+  proyectoId: string, opts: { forzar?: boolean } = {},
+): Promise<{ analisis_id: number | null; quick: QuickScreen; bloqueado: boolean; reutilizado: boolean }> {
   // Resolver equipo/cohorte + rutas de los archivos. El BP.pdf vive en el
   // anteproyecto del equipo (proyectos.anteproyecto_id → anteproyectos).
   const { data: proy } = await supabaseAdmin
@@ -235,6 +237,23 @@ export async function analizarProyecto(proyectoId: string): Promise<{ analisis_i
   if (!bpPath || !modeloPath) throw new Error('ENTREGA_INCOMPLETA: falta BP.pdf o modelo financiero .xlsx');
 
   const [bpPdf, modeloXlsx] = await Promise.all([downloadTrabajoGradoFile(bpPath), downloadTrabajoGradoFile(modeloPath)]);
+
+  // Mismos archivos y mismo cerebro que el análisis vigente → se reutiliza, no
+  // se vuelve a pagar. Cada análisis cuesta ~USD 0,50 con Opus 4.8 y el
+  // 03/12/2026 se fueron USD 20 en una tarde (Daniel: «es demasiado consumo»).
+  // Un cerebro nuevo o una re-entrega sí analizan de nuevo; «forzar» también.
+  if (!opts.forzar) {
+    const { data: vigente } = await supabaseAdmin.from('aol_analisis')
+      .select('id, quick_screen, resultado, version_cerebro')
+      .eq('proyecto_plataforma_id', proyectoId).eq('estado', 'sugerencia')
+      .eq('bp_pdf_hash', hashArchivo(bpPdf)).eq('modelo_xlsx_hash', hashArchivo(modeloXlsx))
+      .order('creado_en', { ascending: false }).limit(1).maybeSingle();
+    if (vigente && (vigente as any).version_cerebro === (await cargarCerebro()).version) {
+      const v = vigente as any;
+      return { analisis_id: v.id, quick: v.quick_screen, bloqueado: !v.resultado?.traits, reutilizado: true };
+    }
+  }
+
   const out = await analizarBuffers(bpPdf, modeloXlsx);
 
   // Descartar análisis previos de este proyecto (re-entrega / re-análisis).
@@ -252,5 +271,5 @@ export async function analizarProyecto(proyectoId: string): Promise<{ analisis_i
   }).select('id').maybeSingle();
   if (error) throw new Error('AOL_ANALISIS_DB: ' + error.message);
 
-  return { analisis_id: (ins as any)?.id ?? null, quick: out.quick, bloqueado: out.resultado === null };
+  return { analisis_id: (ins as any)?.id ?? null, quick: out.quick, bloqueado: out.resultado === null, reutilizado: false };
 }
