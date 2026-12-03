@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import ExcelJS from 'exceljs';
 import { supabaseAdmin } from '../../db/supabase.js';
 import { downloadTrabajoGradoFile } from '../storage.js';
-import { cargarCerebro, juzgar, type ResultadoJuicio } from './juicio.js';
+import { cargarCerebro, juzgar, type ResultadoJuicio, type OpcionesJuicio } from './juicio.js';
 
 // =====================================================================
 // AoL §7 — Pipeline calificador. Flujo por trabajo:
@@ -180,7 +180,7 @@ export interface AnalisisResultado {
 }
 
 // Corre el pipeline sobre buffers (usado por el endpoint y por el test de fixtures).
-export async function analizarBuffers(bpPdf: Buffer, modeloXlsx: Buffer): Promise<AnalisisResultado> {
+export async function analizarBuffers(bpPdf: Buffer, modeloXlsx: Buffer, opts: OpcionesJuicio = {}): Promise<AnalisisResultado> {
   const cerebro = await cargarCerebro();
   const bp_pdf_hash = hashArchivo(bpPdf);
   const modelo_xlsx_hash = hashArchivo(modeloXlsx);
@@ -199,12 +199,12 @@ export async function analizarBuffers(bpPdf: Buffer, modeloXlsx: Buffer): Promis
   const excelTexto = extraerExcelTexto(wb);
   const paquetes = paquetesPorTrait(pdf.pages, (traits ?? []) as Trait[], excelTexto);
 
-  let resultado = await juzgar(cerebro, quick, paquetes, excelTexto);
+  let resultado = await juzgar(cerebro, quick, paquetes, excelTexto, undefined, opts);
   // 7.5 R1 + rehacer una vez los ítems no verificados.
   let rechazados = verificarR1(resultado, pdf.textoCompleto, excelTexto);
   if (rechazados.length) {
     try {
-      resultado = await juzgar(cerebro, quick, paquetes, excelTexto, rechazados);
+      resultado = await juzgar(cerebro, quick, paquetes, excelTexto, rechazados, opts);
       rechazados = verificarR1(resultado, pdf.textoCompleto, excelTexto);
     } catch { /* si el reintento falla, se conserva el primer resultado y sus rechazos */ }
   }

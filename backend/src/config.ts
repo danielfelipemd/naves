@@ -62,5 +62,13 @@ export const config = {
   anthropic: {
     apiKey: process.env.ANTHROPIC_API_KEY ?? '',
     model: process.env.ANTHROPIC_MODEL ?? 'claude-opus-4-8',
+    // Modelo del calificador AoL, aparte del resto: es la llamada más grande
+    // del sistema (USD 0,25-0,70 por trabajo con Opus 4.8). Se cambia con la
+    // variable AOL_MODEL sin tocar código (p. ej. claude-sonnet-5-5, ~60 %
+    // más barato), después de comparar con scripts/comparar-modelos-aol.
+    aolModel: process.env.AOL_MODEL ?? process.env.ANTHROPIC_MODEL ?? 'claude-opus-4-8',
+    // Esfuerzo para los modelos 5.x (piensan siempre; el esfuerzo es lo que
+    // controla cuánto). medium es el punto de partida razonable para calificar.
+    aolEffort: process.env.AOL_EFFORT ?? 'medium',
   },
 };

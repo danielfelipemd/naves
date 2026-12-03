@@ -6,7 +6,8 @@ import { supabaseAdmin } from '../../db/supabase.js';
 //
 // El cerebro se lee SIEMPRE de cerebro_documento (R5), nunca hardcodeado, y se
 // cachea (cache_control ephemeral): es idéntico entre trabajos de una tanda.
-// La salida se fuerza a esquema con tool-use forzado (equivalente de R3); junto
+// La salida se fuerza a esquema con tool-use (forzado en los modelos 4.x;
+// estricto en los 5.x, que no aceptan forzarlo) — equivalente de R3; junto
 // con la verificación R1 (substring) hace imposible la evidencia inventada.
 // =====================================================================
 
@@ -79,14 +80,37 @@ export interface ResultadoJuicio {
   parrafo: string; total: number; on_standard: boolean;
 }
 
+/** Tokens de una llamada, para saber lo que cuesta cada trabajo. */
+export interface UsoJuicio { modelo: string; entrada: number; cache_lectura: number; cache_escritura: number; salida: number }
+
+export interface OpcionesJuicio {
+  /** Modelo a usar en vez del configurado (comparación de modelos). */
+  modelo?: string;
+  /** Recibe el consumo de tokens de cada llamada. */
+  onUso?: (u: UsoJuicio) => void;
+}
+
+/**
+ * Los modelos de la familia 4.x aceptan forzar la herramienta (tool_choice
+ * «tool»). Desde Opus 5.5 / Sonnet 5.5 eso devuelve 400: se usa tool_choice
+ * «auto» con la herramienta en modo estricto (el esquema se garantiza igual) y
+ * la instrucción explícita de llamarla.
+ */
+function admiteToolForzado(modelo: string): boolean {
+  return /^claude-(opus|sonnet|haiku)-4/.test(modelo);
+}
+
 export async function juzgar(
   cerebro: Cerebro,
   quick: unknown,
   paquetes: string,
   extractosExcel: string,
   reintentoCitas?: string[],
+  opts: OpcionesJuicio = {},
 ): Promise<ResultadoJuicio> {
   if (!config.anthropic.apiKey) throw new Error('IA_NO_CONFIGURADA');
+  const modelo = opts.modelo ?? config.anthropic.aolModel;
+  const forzado = admiteToolForzado(modelo);
 
   const instruccion =
 `Califique este trabajo NAVES siguiendo EXACTAMENTE el cerebro del sistema (documento del system prompt, versión ${cerebro.version}).
@@ -111,15 +135,26 @@ ${extractosExcel}`;
       'x-api-key': config.anthropic.apiKey,
       'anthropic-version': '2023-06-01',
       'content-type': 'application/json',
+      // 5.x: si el modelo declina por política, la API reintenta sola en el
+      // modelo de respaldo dentro de la misma llamada.
+      ...(forzado ? {} : { 'anthropic-beta': 'server-side-fallback-2026-07-01' }),
     },
     body: JSON.stringify({
-      model: config.anthropic.model,
+      model: modelo,
       max_tokens: 16000,
       // El cerebro va SIEMPRE en contexto (R5) y se cachea entre trabajos.
       system: [{ type: 'text', text: cerebro.calificador, cache_control: { type: 'ephemeral' } }],
-      tools: [{ name: HERRAMIENTA, description: 'Entrega la calificación estructurada del trabajo.', input_schema: SCHEMA }],
-      tool_choice: { type: 'tool', name: HERRAMIENTA },
-      messages: [{ role: 'user', content: instruccion }],
+      tools: [{
+        name: HERRAMIENTA, description: 'Entrega la calificación estructurada del trabajo.', input_schema: SCHEMA,
+        ...(forzado ? {} : { strict: true }),
+      }],
+      tool_choice: forzado ? { type: 'tool', name: HERRAMIENTA } : { type: 'auto' },
+      ...(forzado ? {} : { output_config: { effort: config.anthropic.aolEffort }, fallbacks: 'default' }),
+      messages: [{
+        role: 'user',
+        content: forzado ? instruccion
+          : `${instruccion}\n\nEntregue la calificación llamando a la herramienta ${HERRAMIENTA}; no responda en texto.`,
+      }],
     }),
   });
   if (!resp.ok) {
@@ -127,6 +162,14 @@ ${extractosExcel}`;
     throw new Error(`IA_ERROR ${resp.status}: ${body.slice(0, 300)}`);
   }
   const data = (await resp.json()) as any;
+  const u = data?.usage ?? {};
+  const uso: UsoJuicio = {
+    modelo, entrada: u.input_tokens ?? 0, cache_lectura: u.cache_read_input_tokens ?? 0,
+    cache_escritura: u.cache_creation_input_tokens ?? 0, salida: u.output_tokens ?? 0,
+  };
+  // El consumo queda en el log: es lo que permite saber cuánto cuesta calificar.
+  console.log('[aol.juicio] tokens', JSON.stringify(uso));
+  opts.onUso?.(uso);
   if (data?.stop_reason === 'refusal') throw new Error('Modelo declinó la solicitud');
   const bloque = (data?.content ?? []).find((b: any) => b.type === 'tool_use' && b.name === HERRAMIENTA);
   if (!bloque?.input) throw new Error('IA_RESPUESTA_VACIA');
