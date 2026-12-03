@@ -431,7 +431,7 @@ router.get('/:cohorteId', ...adminOProfesor, async (req: AuthenticatedRequest, r
     },
     {
       clave: 'reunion_2',
-      label: 'Reunión 2 realizada',
+      label: 'Fundamentales realizada', // antes «Reunión 2 realizada» (INALDE, 03/12/2026)
       ayuda: esAdmin
         ? 'Reuniones que el profesor marcó como realizadas en la sábana.'
         : 'Reuniones que ya marcaste como realizadas en la sábana.',

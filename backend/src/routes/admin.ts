@@ -14,6 +14,7 @@ import { traerTodasLasFilas } from '../lib/traerTodasLasFilas.js';
 import { REGLAS, validarFormato, errorFormato, type ReglaFormato } from '../lib/formato-archivo.js';
 import { entregaTrabajoGradoCompleta, notificarEntregaTrabajoGrado } from '../services/notificaciones-entrega.js';
 import { programacionPublicadaAt } from '../services/escaleta.js';
+import { normalizarAsistentes } from '../services/actas/copia-firmadas.js';
 import { copyPerfilParticipanteAMiembro } from './equipos.js';
 import { config } from '../config.js';
 import {
@@ -397,6 +398,10 @@ router.get('/cohortes', async (_req, res) => {
 const hitoSchema = z.object({
   posicion: z.number().int().min(1).max(13),
   fecha: z.string().date().nullable(),
+  // Nombre del hito tal como lo ve el participante. Lo escribe el
+  // administrador en cada cohorte (pedido de INALDE, 03/12/2026): las cohortes
+  // nuevas usan otra estructura de hitos y los títulos fijos ya no servían.
+  nombre: z.string().trim().min(1).max(100).optional(),
 });
 
 const fechasSchema = z.object({
@@ -408,12 +413,26 @@ const fechasSchema = z.object({
   fecha_limite_avance: z.string().datetime().optional().nullable(),
   activa: z.boolean().optional(),
   hitos: z.array(hitoSchema).max(13).optional(),
+  // Asistentes de programa: reciben la copia de las actas completas de ESTA
+  // cohorte. Se validan con normalizarAsistentes (mismas reglas de correo que
+  // «Copia de actas firmadas»).
+  asistentes_programa: z.array(z.object({ nombre: z.string().optional(), email: z.string().optional() })).max(20).optional(),
+  // Cada hito de presentación (12 y 13) es una jornada de DOS días: la fecha
+  // del hito y el día siguiente. La MBA FS 25-27 presenta el 11-12 y el 18-19
+  // de junio de 2027 sin crear hitos nuevos.
+  jornadas_dos_dias: z.boolean().optional(),
 });
 router.put('/cohortes/:id', async (req, res) => {
   const parsed = fechasSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'INVALID', details: parsed.error.issues });
 
-  const { hitos, ...cohorteFields } = parsed.data;
+  const { hitos, asistentes_programa, ...resto } = parsed.data;
+  const cohorteFields: Record<string, unknown> = { ...resto };
+  if (asistentes_programa !== undefined) {
+    const a = normalizarAsistentes(asistentes_programa);
+    if (!a.ok) return res.status(400).json({ error: 'ASISTENTES_INVALIDOS', mensaje: a.mensaje });
+    cohorteFields.asistentes_programa = a.valor;
+  }
 
   if (Object.keys(cohorteFields).length > 0) {
     const { error } = await supabaseAdmin.from('cohortes').update(cohorteFields).eq('id', req.params.id);
@@ -424,7 +443,7 @@ router.put('/cohortes/:id', async (req, res) => {
     for (const h of hitos) {
       const { error } = await supabaseAdmin
         .from('cohorte_hitos')
-        .update({ fecha: h.fecha })
+        .update({ fecha: h.fecha, ...(h.nombre ? { nombre: h.nombre } : {}) })
         .eq('cohorte_id', req.params.id)
         .eq('posicion', h.posicion);
       if (error) return res.status(500).json({ error: error.message, paso: 'update hito', posicion: h.posicion });

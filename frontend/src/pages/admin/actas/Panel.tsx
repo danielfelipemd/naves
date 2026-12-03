@@ -328,8 +328,30 @@ export default function ActasPanel() {
   // Ya no hay botón de "Generar": las actas se abren solas cuando la
   // sustentación termina, según el cronograma. El backend las regenera al
   // cargar esta pantalla.
-  const enviar = () => correr('enviar', () => api.post(`/actas/${cohorte}/enviar`).then(() => {}), 'Actas enviadas a firma.');
-  const archivar = () => correr('archivar', () => api.post(`/actas/${cohorte}/archivar`).then(() => {}), 'Actas completas archivadas.');
+  // Ambos cambian el estado de muchas actas de un golpe: se confirma con el
+  // número, igual que los botones «✉️ Enviar…». Antes «Enviar a firma» actuaba
+  // al primer clic (INALDE lo señaló el 03/12/2026: con la MBA INT 24-26
+  // habría pasado a «enviada» 18 actas de Caso ya firmadas en papel).
+  const enviar = async () => {
+    const n = (data?.actas ?? []).filter((a) => a.estado === 'generada').length;
+    if (n === 0) { setErr(''); setOkMsg('No hay actas en estado «generada» para enviar a firma.'); return; }
+    if (!(await confirmar({
+      titulo: 'Enviar a firma',
+      mensaje: `Se pasarán a «enviada» las ${n} acta${n === 1 ? '' : 's'} en estado «generada» de esta cohorte. `
+        + 'No se envía ningún correo: los enlaces se mandan con los botones «✉️ Enviar…». ¿Continuar?',
+      aceptar: `Enviar ${n} acta${n === 1 ? '' : 's'}`,
+    }))) return;
+    await correr('enviar', () => api.post(`/actas/${cohorte}/enviar`).then(() => {}), `${n} acta${n === 1 ? '' : 's'} enviada${n === 1 ? '' : 's'} a firma.`);
+  };
+  const archivar = async () => {
+    const n = (data?.actas ?? []).filter((a) => a.estado === 'completa').length;
+    if (!(await confirmar({
+      titulo: 'Archivar actas completas',
+      mensaje: `Se archivarán las ${n} acta${n === 1 ? '' : 's'} completas de esta cohorte. ¿Continuar?`,
+      aceptar: 'Archivar',
+    }))) return;
+    await correr('archivar', () => api.post(`/actas/${cohorte}/archivar`).then(() => {}), 'Actas completas archivadas.');
+  };
 
   const pendientesJurados = data?.actas.filter((a) => a.modalidad !== 'business_plan' && a.estado === 'faltan_datos') ?? [];
 

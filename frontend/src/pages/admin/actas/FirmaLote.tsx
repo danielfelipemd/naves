@@ -9,7 +9,17 @@ import { formatBackendError } from '../../../lib/errors';
 
 type Modalidad = 'business_plan' | 'caso' | 'proyecto_investigacion';
 
-interface ActaLote { id: string; participante: string; modalidad: Modalidad; estado: string; }
+// `firmable`: la firma en lote la firmaría ahora. Las demás esperan a otro
+// firmante (el participante o el tribunal) y no se firman aunque se pulse.
+interface ActaLote { id: string; participante: string; modalidad: Modalidad; estado: string; firmable?: boolean; }
+
+const ESTADO_LEGIBLE: Record<string, string> = {
+  enviada: 'espera al participante',
+  en_firmas_internas: 'en firmas del tribunal',
+  lista_para_cierre: 'lista para el Director de Cohorte',
+  completa: 'completa',
+  generada: 'sin enviar a firma',
+};
 interface FirmanteLote { rol: string; nombre: string; actas: ActaLote[]; }
 interface Data { firmantes: FirmanteLote[]; }
 interface Cohorte { id: string; etiqueta: string; activa: boolean; }
@@ -55,10 +65,29 @@ export default function FirmaLote() {
 
   async function firmar(f: FirmanteLote) {
     const key = `${f.rol}::${f.nombre}`;
+    const listas = f.actas.filter((a) => a.firmable !== false).length;
+    // Se registra la firma de OTRA persona: se pide confirmación expresa, como
+    // en los botones de envío del panel (pregunta de INALDE, 03/12/2026).
+    if (!window.confirm(
+      `Vas a registrar la firma de ${f.nombre} en ${listas} acta${listas === 1 ? '' : 's'}.\n\n`
+      + 'Hazlo solo si esa persona está presente o te autorizó a firmar en su nombre. '
+      + 'Quedará constancia de tu usuario, la hora y la IP.\n\n¿Continuar?',
+    )) return;
     setFirmandoKey(key); setErr(''); setOkMsg('');
     try {
-      await api.post(`/actas/lote/${cohorte}/firmar`, { rol: f.rol, nombre: f.nombre });
-      setOkMsg(`${f.nombre} firmó sus actas.`);
+      // El mensaje sale de lo que el SERVIDOR dice que firmó. Antes decía
+      // «{nombre} firmó sus actas» sin leer la respuesta, también cuando no se
+      // había firmado ninguna (03/12/2026: 21 llamadas, 4 firmas).
+      const r = await api.post(`/actas/lote/${cohorte}/firmar`, { rol: f.rol, nombre: f.nombre });
+      const firmadas = Number((r.data as { firmadas?: number })?.firmadas ?? 0);
+      const sinTurno = Number((r.data as { sin_turno?: number })?.sin_turno ?? 0);
+      const espera = sinTurno > 0
+        ? ` ${sinTurno} quedan pendientes porque esperan a otro firmante.` : '';
+      if (firmadas === 0) {
+        setErr(`0 actas firmadas para ${f.nombre}.${espera}`);
+      } else {
+        setOkMsg(`${firmadas} acta${firmadas === 1 ? '' : 's'} firmada${firmadas === 1 ? '' : 's'} por ${f.nombre}.${espera}`);
+      }
       await cargar();
     } catch (e) {
       setErr(formatBackendError(e));
@@ -99,7 +128,8 @@ export default function FirmaLote() {
             <div className="grid gap-5">
               {data.firmantes.map((f) => {
                 const key = `${f.rol}::${f.nombre}`;
-                const n = f.actas.length;
+                const total = f.actas.length;
+                const n = f.actas.filter((a) => a.firmable !== false).length;
                 return (
                   <div key={key} className="card-inalde p-5">
                     <div className="flex flex-wrap items-baseline justify-between gap-3 mb-4">
@@ -107,7 +137,10 @@ export default function FirmaLote() {
                         <p className="text-[0.65rem] uppercase tracking-wider font-semibold text-inalde-gray">{f.rol}</p>
                         <p className="font-primary font-bold text-lg text-inalde-text">{f.nombre}</p>
                       </div>
-                      <span className="text-sm text-inalde-gray"><strong className="text-inalde-red text-lg">{n}</strong> acta{n === 1 ? '' : 's'} pendiente{n === 1 ? '' : 's'}</span>
+                      <span className="text-sm text-inalde-gray">
+                        <strong className="text-inalde-red text-lg">{total}</strong> acta{total === 1 ? '' : 's'} pendiente{total === 1 ? '' : 's'}
+                        {n < total && <> · <strong>{n}</strong> lista{n === 1 ? '' : 's'} para firmar</>}
+                      </span>
                     </div>
 
                     <ul className="flex flex-col gap-1 mb-5">
@@ -115,7 +148,9 @@ export default function FirmaLote() {
                         <li key={a.id} className="flex items-center gap-2 text-sm text-inalde-text border-b border-inalde-gray-light last:border-b-0 py-1.5">
                           <span className={`text-[9px] uppercase tracking-wider font-bold px-2 py-0.5 rounded ${MODALIDAD[a.modalidad].pill}`}>{MODALIDAD[a.modalidad].corto}</span>
                           <span className="flex-1">{a.participante}</span>
-                          <span className="text-[10px] uppercase tracking-wider text-inalde-gray">{a.estado}</span>
+                          <span className={`text-[10px] uppercase tracking-wider ${a.firmable === false ? 'text-amber-700' : 'text-inalde-gray'}`}>
+                            {ESTADO_LEGIBLE[a.estado] ?? a.estado}
+                          </span>
                         </li>
                       ))}
                     </ul>

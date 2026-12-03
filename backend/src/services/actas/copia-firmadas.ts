@@ -11,6 +11,7 @@
 import { supabaseAdmin } from '../../db/supabase.js';
 import { sendEmail, type EmailAttachment } from '../email.js';
 import { buildActaPDF } from './pdf-acta.js';
+import { normalizarAsistentes } from '../../lib/asistentes.js';
 
 export const CLAVE_COPIAS = 'actas_copia_firmadas';
 export const MODALIDADES = ['caso', 'business_plan', 'proyecto_investigacion'] as const;
@@ -55,6 +56,8 @@ export function normalizarCopias(entrada: unknown): { ok: true; valor: CopiasCon
   }
   return { ok: true, valor };
 }
+
+export { normalizarAsistentes, type AsistentePrograma } from '../../lib/asistentes.js';
 
 export async function leerCopias(): Promise<CopiasConfig> {
   const { data } = await supabaseAdmin.from('config_sistema').select('valor').eq('clave', CLAVE_COPIAS).maybeSingle();
@@ -109,10 +112,23 @@ export async function enviarCopiaActaFirmada(
     if (!a) return { enviada: [], fallida: [], omitida: 'NO_ENCONTRADA' };
     if ((a as any).estado !== 'completa') return { enviada: [], fallida: [], omitida: 'NO_COMPLETA' };
     const modalidad = (a as any).modalidad as ModalidadActa;
-    const destinos = (await leerCopias())[modalidad] ?? [];
+    const { data: coh } = await supabaseAdmin.from('cohortes')
+      .select('etiqueta, asistentes_programa').eq('id', (a as any).cohorte_id).maybeSingle();
+
+    // Quién recibe: la lista de la modalidad (para todas las cohortes) y las
+    // asistentes de programa de ESTA cohorte. Un correo que esté en las dos
+    // recibe una sola copia.
+    const destinos: Array<{ email: string; origen: 'modalidad' | 'asistente' }> = [];
+    const vistos = new Set<string>();
+    for (const email of (await leerCopias())[modalidad] ?? []) {
+      if (!vistos.has(email)) { vistos.add(email); destinos.push({ email, origen: 'modalidad' }); }
+    }
+    const asistentes = normalizarAsistentes((coh as any)?.asistentes_programa);
+    for (const as of asistentes.ok ? asistentes.valor : []) {
+      if (!vistos.has(as.email)) { vistos.add(as.email); destinos.push({ email: as.email, origen: 'asistente' }); }
+    }
     if (!destinos.length) return { enviada: [], fallida: [], omitida: 'SIN_CORREOS' };
 
-    const { data: coh } = await supabaseAdmin.from('cohortes').select('etiqueta').eq('id', (a as any).cohorte_id).maybeSingle();
     const pdf = await buildActaPDF(a as any);
     const nombre = String((a as any).nombre_participante ?? actaId).normalize('NFD').replace(/[^a-zA-Z0-9]+/g, '_');
     const etq = ETIQUETA[modalidad] ?? modalidad;
@@ -123,10 +139,16 @@ export async function enviarCopiaActaFirmada(
     const enviada: string[] = [];
     const fallida: string[] = [];
     // Uno por uno: si un buzón rechaza, los demás igual reciben su copia.
-    for (const dest of destinos) {
+    for (const { email: dest, origen } of destinos) {
       const r = await enviar(dest, asunto, html, adjunto);
       (r.ok ? enviada : fallida).push(dest);
       if (!r.ok) console.error('[actas.copia] no se pudo enviar la copia del acta', actaId, 'a', dest, r.reason);
+      // Constancia en la base: el log del servidor se pierde al reiniciar.
+      const { error: regErr } = await supabaseAdmin.from('acta_copias_enviadas').insert({
+        acta_id: Number(actaId), cohorte_id: (a as any).cohorte_id ?? null,
+        email: dest, origen, ok: r.ok, motivo: r.ok ? null : (r.reason ?? null),
+      });
+      if (regErr) console.error('[actas.copia] no se pudo registrar la copia del acta', actaId, regErr.message);
     }
     console.log('[actas.copia] acta', actaId, 'copia enviada a', enviada.join(', ') || '(nadie)');
     return { enviada, fallida };

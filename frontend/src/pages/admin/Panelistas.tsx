@@ -404,7 +404,7 @@ function JornadasTab({ jornadas }: { jornadas: Jornada[] }) {
   return (
     <div>
       <p className="text-sm text-inalde-gray mb-3">
-        Las jornadas salen del cronograma de la cohorte: la jornada 1 del hito <strong>12 (Primera jornada presentaciones)</strong> y la 2 del hito <strong>13 (Segunda jornada presentaciones)</strong>.
+        Las jornadas salen del cronograma de la cohorte: la jornada 1 del hito <strong>12</strong> y la 2 del hito <strong>13</strong>. Si en la cohorte está marcada «jornadas de 2 días», cada hito abre dos jornadas: su fecha y el día siguiente (12 → jornadas 1 y 2, 13 → jornadas 3 y 4).
         Para cambiar una fecha, edítala en <strong>Cohortes</strong>. El horario se define en <strong>Programación</strong>.
       </p>
       <div className="border border-inalde-gray-light rounded overflow-auto max-h-[72vh]">

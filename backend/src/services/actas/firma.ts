@@ -93,9 +93,28 @@ export function firmar(d: DatosFirma, hashAnterior: string | null): FirmaSellada
   };
 }
 
+/**
+ * Las firmas puestas, en el orden en que se FIRMARON.
+ *
+ * Antes la cadena seguía el orden de las casillas del acta (participante,
+ * tribunal, Director de Cohorte). Eso solo cuadra si se firma en ese orden. Un
+ * jurado que firma antes que otro, o un profesor que firma después del
+ * Director de Cohorte (las 40 actas BP de la MBA INT 24-26, 03/12/2026),
+ * quedaban enganchados al eslabón equivocado y la verificación decía «la firma
+ * no enlaza con la anterior» sin que nadie hubiera tocado nada (acta 60).
+ * El orden real es el de la hora del servidor.
+ */
+function enOrdenDeFirma(firmas: any[]): any[] {
+  return (firmas ?? [])
+    .filter((f) => f?.estado === 'firmada')
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => String(a.f.firmada_en ?? '').localeCompare(String(b.f.firmada_en ?? '')) || a.i - b.i)
+    .map(({ f }) => f);
+}
+
 /** Código del último eslabón, para encadenar la firma siguiente. */
 export function ultimoHash(firmas: any[]): string | null {
-  const selladas = (firmas ?? []).filter((f) => f?.estado === 'firmada' && f?.hash);
+  const selladas = enOrdenDeFirma(firmas).filter((f) => f?.hash);
   return selladas.length ? selladas[selladas.length - 1].hash : null;
 }
 
@@ -111,8 +130,13 @@ export interface Verificacion {
  * donde se rompe, que es el dato útil para investigar.
  */
 export function verificarCadena(actaId: number | string, firmas: any[]): Verificacion {
-  const selladas = (firmas ?? []).filter((f) => f?.estado === 'firmada');
+  const selladas = enOrdenDeFirma(firmas);
   let previo: string | null = null;
+  // Actas firmadas antes del 03/12/2026 pueden tener una firma enganchada a
+  // un eslabón anterior que no es el inmediato (ver enOrdenDeFirma). Se acepta
+  // si ese eslabón existe y es anterior: cada firma sigue sellada con HMAC, así
+  // que alterarla o inventarla se detecta igual.
+  const anteriores = new Set<string>();
   let n = 0;
 
   for (const f of selladas) {
@@ -120,7 +144,9 @@ export function verificarCadena(actaId: number | string, firmas: any[]): Verific
     if (!f.hash || !f.sello) {
       return { valida: false, firmas_verificadas: n, rota_en: { rol: f.rol, nombre: f.nombre ?? '—', motivo: 'firma sin sello de integridad' } };
     }
-    if ((f.hash_anterior ?? null) !== previo) {
+    const enlace = f.hash_anterior ?? null;
+    const enlazaBien = enlace === previo || (enlace !== null && anteriores.has(enlace));
+    if (!enlazaBien) {
       return { valida: false, firmas_verificadas: n, rota_en: { rol: f.rol, nombre: f.nombre ?? '—', motivo: 'la firma no enlaza con la anterior' } };
     }
     const base = canonico(
@@ -140,6 +166,7 @@ export function verificarCadena(actaId: number | string, firmas: any[]): Verific
       return { valida: false, firmas_verificadas: n, rota_en: { rol: f.rol, nombre: f.nombre ?? '—', motivo: 'el sello no corresponde: la cadena fue rehecha' } };
     }
     previo = f.hash;
+    anteriores.add(f.hash);
     n++;
   }
   return { valida: true, firmas_verificadas: n, rota_en: null };

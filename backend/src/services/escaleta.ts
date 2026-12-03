@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../db/supabase.js';
 import { proyectosProgramables, type ProyectoFase2 } from './proyectos-fase2.js';
+import { HITO_JORNADA, jornadasDeLosHitos } from '../lib/jornadas.js';
 
 // Motor de escaleta del evento (Módulo B). Vive aquí, y no dentro de la ruta de
 // admin, porque hay DOS consumidores con permisos distintos: la programación de
@@ -163,13 +164,8 @@ async function persistirHoraFin(jornadaId: string, guardada: string | null | und
   await supabaseAdmin.from('jornadas').update({ hora_fin: calculada }).eq('id', jornadaId);
 }
 
-// Las jornadas de presentación salen del cronograma de la cohorte: el hito 12
-// ("Primera jornada presentaciones (ANCLA)") y el 13 ("Segunda jornada
-// presentaciones"). Ver 08_cohorte_hitos.sql.
-const HITO_JORNADA: Array<{ posicion: number; numero: number }> = [
-  { posicion: 12, numero: 1 },
-  { posicion: 13, numero: 2 },
-];
+// Las jornadas de presentación salen del cronograma de la cohorte: los hitos
+// 12 y 13 (ver lib/jornadas.ts y 08_cohorte_hitos.sql).
 
 /**
  * Alinea las jornadas de la cohorte con las fechas del cronograma.
@@ -198,12 +194,14 @@ export async function sincronizarJornadasDesdeHitos(cohorteId: string): Promise<
   if (!hitos?.length) return;
   const fechaDe = new Map((hitos as any[]).map((h) => [h.posicion, h.fecha]));
 
+  const { data: coh } = await supabaseAdmin
+    .from('cohortes').select('jornadas_dos_dias').eq('id', cohorteId).maybeSingle();
+
   const { data: jornadas } = await supabaseAdmin
     .from('jornadas').select('id, numero, fecha').eq('cohorte_id', cohorteId);
   const jornadaDe = new Map((jornadas ?? []).map((j: any) => [j.numero, j]));
 
-  for (const { posicion, numero } of HITO_JORNADA) {
-    const fecha = fechaDe.get(posicion);
+  for (const { numero, fecha } of jornadasDeLosHitos(fechaDe, !!(coh as any)?.jornadas_dos_dias)) {
     // Hito sin fecha: no hay jornada que derivar. No se borra la existente —
     // podría tener proyectos ya asignados y borrarla los arrastraría en cascada.
     if (!fecha) continue;

@@ -572,14 +572,14 @@ export default function Programacion() {
           {jornadas.length === 0 ? (
             <p className="text-inalde-gray text-sm">
               Las jornadas salen del cronograma de la cohorte y esta todavía no tiene fechas de presentaciones.
-              Ponlas en <strong>Cohortes → Editar</strong>, en los hitos <strong>12 (Primera jornada presentaciones)</strong> y <strong>13 (Segunda jornada presentaciones)</strong>, y aparecerán aquí solas.
+              Ponlas en <strong>Cohortes → Editar</strong>, en los hitos <strong>12</strong> y <strong>13</strong> (las jornadas de presentación), y aparecerán aquí solas.
             </p>
           ) : jornadas.map((j) => (
             <div key={j.id} className="border border-inalde-gray-light rounded-lg mb-5 overflow-hidden xl:overflow-visible">
               <div className="bg-inalde-text text-white rounded-t-[7px] px-4 py-2.5 flex flex-wrap items-center gap-3">
                 <span className="font-primary font-extrabold tracking-widest uppercase text-sm"><span aria-hidden="true">📅 </span>Jornada {j.numero}</span>
                 {/* La fecha no se edita: viene del cronograma (hito 12/13). */}
-                <span className="inline-block first-letter:uppercase text-white/70 text-sm" title={`Del cronograma de la cohorte — hito ${j.numero === 1 ? '12' : '13'}. Para cambiarla, edita la cohorte.`}>
+                <span className="inline-block first-letter:uppercase text-white/70 text-sm" title="Del cronograma de la cohorte (hitos 12 y 13). Para cambiarla, edita la cohorte.">
                   {j.fecha_legible ?? j.fecha}
                 </span>
                 {/* La barra es solo el título de la tabla: jornada y fecha. Las

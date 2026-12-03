@@ -106,14 +106,28 @@ function plantillaParticipante(nombre: string, url: string): string {
 }
 
 // Estado del acta según el avance de sus firmas (§2).
+//
+// «completa» exige TODAS las firmas: participante, tribunal y Director de
+// Cohorte. Antes bastaba la del Director de Cohorte, y como su enlace firma de
+// una vez todas las actas cuyo participante ya firmó, el 25/11/2026 dejó 40
+// actas BP de la MBA INT 24-26 «completas» sin la firma del profesor. Esas
+// actas salieron con la copia a «Copia de actas firmadas» y ya no se podían
+// firmar: la firma en lote salta las completas.
+//
+// Si el Director de Cohorte firma antes que el tribunal, el acta se queda en
+// firmas internas con su firma puesta, y se completa sola con la última firma
+// del tribunal.
 function avanzarEstado(firmas: any[], estadoActual: string): string {
-  if (['faltan_datos', 'generada'].includes(estadoActual)) return estadoActual;
+  if (['faltan_datos', 'generada', 'anulada', 'archivada'].includes(estadoActual)) return estadoActual;
   const part = firmas.find((f) => f.rol === 'participante');
   const internos = firmas.filter((f) => ROLES_INTERNOS.includes(f.rol));
   const dirMba = firmas.find((f) => f.rol === 'director_mba');
-  if (dirMba?.estado === 'firmada') return 'completa';
-  if (internos.length && internos.every((f) => f.estado === 'firmada') && part?.estado === 'firmada') return 'lista_para_cierre';
-  if (part?.estado === 'firmada') return 'en_firmas_internas';
+  const partOk = part?.estado === 'firmada';
+  // Sin casillas de tribunal (hoy no hay ninguna así) no hay a quién esperar.
+  const internosOk = internos.every((f) => f.estado === 'firmada');
+  if (partOk && internosOk && dirMba?.estado === 'firmada') return 'completa';
+  if (partOk && internosOk) return 'lista_para_cierre';
+  if (partOk) return 'en_firmas_internas';
   return 'enviada';
 }
 
@@ -246,13 +260,25 @@ router.get('/lote/:cohorteId', ...soloAdmin, async (req: AuthenticatedRequest, r
   const grupos = new Map<string, { rol: string; nombre: string; actas: any[] }>();
   for (const a of (actas ?? []) as any[]) for (const f of (a.firmas ?? []) as any[]) {
     if (f.rol === 'participante' || f.estado === 'firmada') continue;
+    if (a.estado === 'anulada') continue;
     const key = `${f.rol}|${f.nombre ?? '—'}`;
     const g = grupos.get(key) ?? { rol: f.rol, nombre: f.nombre ?? '—', actas: [] as any[] };
-    g.actas.push({ id: a.id, participante: a.nombre_participante, modalidad: a.modalidad, estado: a.estado });
+    // `firmable`: si la firma en lote la firmaría AHORA. Una pendiente que
+    // espera a otro (el participante, el tribunal) se lista pero no se firma,
+    // y la pantalla tiene que poder decirlo en vez de prometer que firmó.
+    g.actas.push({ id: a.id, participante: a.nombre_participante, modalidad: a.modalidad, estado: a.estado,
+      firmable: esTurnoEnLote(f.rol, a.estado) });
     grupos.set(key, g);
   }
   res.json({ cohorte_id: req.params.cohorteId, firmantes: [...grupos.values()] });
 });
+
+/** Qué actas firma la firma en lote para un rol, según el estado del acta. */
+function esTurnoEnLote(rol: string, estado: string): boolean {
+  return rol === 'participante' ? estado === 'enviada'
+    : ROLES_INTERNOS.includes(rol) ? estado === 'en_firmas_internas'
+    : rol === 'director_mba' ? estado === 'lista_para_cierre' : false;
+}
 
 // POST /api/actas/lote/:cohorteId/firmar — firma en lote de UN solo acto: el firmante
 // (rol+nombre) firma TODAS sus actas pendientes. Con el proveedor real esto lo
@@ -261,9 +287,7 @@ router.post('/lote/:cohorteId/firmar', ...soloAdmin, async (req: AuthenticatedRe
   const { rol, nombre } = req.body ?? {};
   if (!rol) return res.status(400).json({ error: 'FALTA_ROL' });
   const { data: actas } = await supabaseAdmin.from('acta').select('id, estado, firmas').eq('cohorte_id', req.params.cohorteId);
-  const turno = (estado: string) => rol === 'participante' ? estado === 'enviada'
-    : ROLES_INTERNOS.includes(rol) ? estado === 'en_firmas_internas'
-    : rol === 'director_mba' ? estado === 'lista_para_cierre' : false;
+  const turno = (estado: string) => esTurnoEnLote(rol, estado);
 
   // Firma REAL, con el mismo sellado que la del enlace público: hash encadenado
   // + HMAC. Antes esto marcaba la casilla como firmada sin sello ni trazo, así
@@ -275,16 +299,25 @@ router.post('/lote/:cohorteId/firmar', ...soloAdmin, async (req: AuthenticatedRe
   if (errImagen) return res.status(400).json({ error: 'FORMATO_NO_VALIDO', mensaje: errImagen });
   let firmadas = 0;
   const fallidas: string[] = [];
+  // Las pendientes de este firmante que NO se firmaron porque esperan a otro:
+  // la pantalla las cuenta en vez de decir que firmó todo.
+  let sinTurno = 0;
   for (const a of (actas ?? []) as any[]) {
-    if (!turno(a.estado)) continue;
     const firmas = (a.firmas ?? []) as any[];
     const idx = firmas.findIndex((x) => x.rol === rol && (nombre ? x.nombre === nombre : true) && x.estado !== 'firmada');
     if (idx < 0) continue;
+    if (!turno(a.estado)) { if (a.estado !== 'anulada') sinTurno++; continue; }
     const sellada = firmar(
       { actaId: a.id, rol, nombre: nombre ?? firmas[idx].nombre ?? '', imagen, ip, userAgent: ua },
       ultimoHash(firmas),
     );
-    firmas[idx] = { ...firmas[idx], ...sellada };
+    // Constancia de QUIÉN registró la firma: en lote no firma la persona en
+    // pantalla, la registra un administrador a su nombre. Antes no quedaba
+    // rastro de qué administrador fue (pregunta de INALDE, 03/12/2026).
+    firmas[idx] = {
+      ...firmas[idx], ...sellada,
+      registrada_en_lote: { por: req.user?.sub ?? null, en: sellada.firmada_en },
+    };
     const nuevoEstado = avanzarEstado(firmas, a.estado);
     // Sin mirar el {error} contábamos como firmadas actas que no se guardaron.
     const { error: upErr } = await supabaseAdmin.from('acta').update({ firmas, estado: nuevoEstado, ...(nuevoEstado === 'completa' ? { completa_en: new Date().toISOString() } : {}) }).eq('id', a.id);
@@ -300,11 +333,11 @@ router.post('/lote/:cohorteId/firmar', ...soloAdmin, async (req: AuthenticatedRe
   // El conteo solo refleja lo realmente guardado; si algo falló se dice.
   if (fallidas.length > 0) {
     return res.status(500).json({
-      error: 'FIRMA_NO_GUARDADA', firmadas, pendientes: fallidas.length,
+      error: 'FIRMA_NO_GUARDADA', firmadas, pendientes: fallidas.length, sin_turno: sinTurno,
       mensaje: `Se firmaron ${firmadas} actas, pero ${fallidas.length} no se pudieron guardar. Inténtalo de nuevo para las restantes.`,
     });
   }
-  res.json({ firmadas });
+  res.json({ firmadas, sin_turno: sinTurno });
 });
 
 /** Modalidad del equipo dueño de un proyecto (Caso o Proyecto de Investigación). */
@@ -1096,7 +1129,8 @@ router.post('/mi-acta/firmar', ...soloParticipante, async (req: AuthenticatedReq
   // Igual que en la firma pública: si el update falla NO se puede responder ok,
   // o el participante creería que firmó y su acta se quedaría sin firma.
   const { error } = await supabaseAdmin.from('acta')
-    .update({ firmas, estado: nuevoEstado }).eq('id', a.id);
+    .update({ firmas, estado: nuevoEstado,
+      ...(nuevoEstado === 'completa' ? { completa_en: new Date().toISOString() } : {}) }).eq('id', a.id);
   if (error) {
     console.error('[actas.mi-acta] no se pudo guardar la firma del participante', a.id, error.message);
     return res.status(500).json({ error: 'FIRMA_NO_GUARDADA', mensaje: 'No pudimos registrar tu firma. Inténtalo de nuevo en unos minutos.' });

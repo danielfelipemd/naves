@@ -525,7 +525,7 @@ export default function DashboardControl() {
                   avance={{ n: data.bloque1.reunion_1?.n ?? 0, total: misEquipos }}
                 />
                 <KpiCard
-                  label="Reunión 2 realizada"
+                  label="Fundamentales realizada"
                   value={data.bloque1.reunion_2?.n ?? 0}
                   sub={deMisEquipos}
                   avance={{ n: data.bloque1.reunion_2?.n ?? 0, total: misEquipos }}

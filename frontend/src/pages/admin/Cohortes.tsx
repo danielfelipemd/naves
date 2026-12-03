@@ -11,6 +11,8 @@ interface Hito {
   fecha: string | null;
 }
 
+interface Asistente { nombre: string; email: string }
+
 interface Cohorte {
   id: string;
   etiqueta: string;
@@ -23,6 +25,10 @@ interface Cohorte {
   fecha_limite_proyecto_final: string | null;
   fecha_limite_avance: string | null;
   activa: boolean;
+  /** Reciben la copia en PDF de las actas completas de ESTA cohorte. */
+  asistentes_programa?: Asistente[];
+  /** Los hitos 12 y 13 abren cada uno dos jornadas: la fecha y el día siguiente. */
+  jornadas_dos_dias?: boolean;
   participantes_count: number;
   equipos_count: number;
   hitos: Hito[];
@@ -74,6 +80,7 @@ export default function Cohortes() {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<Partial<Cohorte>>({});
   const [hitosDraft, setHitosDraft] = useState<Hito[]>([]);
+  const [asistentesDraft, setAsistentesDraft] = useState<Asistente[]>([]);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
   // Acordeon: ids de cohortes con detalle expandido. Por defecto todas
@@ -101,6 +108,7 @@ export default function Cohortes() {
     setEditing(c.id);
     setDraft({ ...c });
     setHitosDraft(c.hitos ?? []);
+    setAsistentesDraft(c.asistentes_programa?.length ? c.asistentes_programa : [{ nombre: '', email: '' }]);
     setMsg(null);
     // Asegura que el contenido este visible al entrar a editar
     setExpanded((prev) => {
@@ -114,15 +122,32 @@ export default function Cohortes() {
     setHitosDraft((prev) => prev.map((h) => h.posicion === posicion ? { ...h, fecha: fecha || null } : h));
   }
 
+  // El nombre del hito es el que ve el participante en su cronograma.
+  function updateNombreHito(posicion: number, nombre: string) {
+    setHitosDraft((prev) => prev.map((h) => h.posicion === posicion ? { ...h, nombre } : h));
+  }
+
+  function updateAsistente(i: number, campo: keyof Asistente, valor: string) {
+    setAsistentesDraft((prev) => prev.map((a, j) => j === i ? { ...a, [campo]: valor } : a));
+  }
+
   async function save() {
     if (!editing) return;
     try {
-      const payload: Record<string, any> = { activa: draft.activa };
+      const sinNombre = hitosDraft.find((h) => !h.nombre?.trim());
+      if (sinNombre) {
+        setMsg({ kind: 'err', text: `El hito ${sinNombre.posicion} necesita un nombre: es el que ve el participante.` });
+        return;
+      }
+      const payload: Record<string, any> = { activa: draft.activa, jornadas_dos_dias: !!draft.jornadas_dos_dias };
       for (const [k] of fechaFields) {
         const v = (draft as any)[k];
         payload[k] = v ? new Date(v).toISOString() : null;
       }
-      payload.hitos = hitosDraft.map((h) => ({ posicion: h.posicion, fecha: h.fecha || null }));
+      payload.hitos = hitosDraft.map((h) => ({ posicion: h.posicion, fecha: h.fecha || null, nombre: h.nombre.trim() }));
+      payload.asistentes_programa = asistentesDraft
+        .map((a) => ({ nombre: a.nombre.trim(), email: a.email.trim() }))
+        .filter((a) => a.nombre || a.email);
       await api.put(`/admin/cohortes/${editing}`, payload);
       setMsg({ kind: 'ok', text: `Cohorte ${editing} actualizada.` });
       setEditing(null);
@@ -425,19 +450,72 @@ export default function Cohortes() {
                     <h3 className="font-primary font-bold text-xs tracking-wider uppercase text-inalde-text mb-3">
                       Cronograma — 13 hitos
                     </h3>
-                    <div className="grid sm:grid-cols-2 gap-3">
+                    <p className="text-xs text-inalde-gray mb-3">
+                      El nombre es el que ve el participante en su cronograma, ordenado por fecha.
+                      Un hito sin fecha no se le muestra.
+                    </p>
+                    <div className="space-y-2">
                       {hitosDraft.map((h) => (
-                        <div key={h.posicion}>
-                          <label className="block font-primary font-semibold text-[11px] tracking-wider uppercase text-inalde-gray mb-1">
-                            {h.posicion}. {h.nombre}
-                          </label>
+                        <div key={h.posicion} className="grid grid-cols-[2rem_1fr] sm:grid-cols-[2rem_1fr_11rem] gap-2 items-center">
+                          <span className="font-primary font-semibold text-xs text-inalde-gray text-right">{h.posicion}.</span>
+                          <input type="text"
+                            value={h.nombre}
+                            maxLength={100}
+                            onChange={(e) => updateNombreHito(h.posicion, e.target.value)}
+                            aria-label={`Nombre del hito ${h.posicion}`}
+                            placeholder="Nombre del hito"
+                            className="input-inalde !py-2" />
                           <input type="date"
                             value={h.fecha ?? ''}
                             onChange={(e) => updateHito(h.posicion, e.target.value)}
-                            className="input-inalde !py-2" />
+                            aria-label={`Fecha del hito ${h.posicion}`}
+                            className="input-inalde !py-2 col-start-2 sm:col-start-auto" />
                         </div>
                       ))}
                     </div>
+                    <label className="mt-3 flex items-start gap-2 text-sm">
+                      <input type="checkbox" className="mt-1"
+                        checked={!!draft.jornadas_dos_dias}
+                        onChange={(e) => setDraft({ ...draft, jornadas_dos_dias: e.target.checked })} />
+                      <span>
+                        Cada jornada de presentación dura 2 días: la fecha del hito 12 y del 13, y el día siguiente.
+                        <span className="block text-xs text-inalde-gray">Panelistas crea 4 jornadas (p. ej. 11-12 y 18-19 de junio) en vez de 2.</span>
+                      </span>
+                    </label>
+                  </div>
+
+                  <div>
+                    <h3 className="font-primary font-bold text-xs tracking-wider uppercase text-inalde-text mb-1">
+                      Asistentes de programa
+                    </h3>
+                    <p className="text-xs text-inalde-gray mb-3">
+                      Reciben por correo la copia en PDF de cada acta de esta cohorte cuando queda con todas sus firmas.
+                      Solo las de esta cohorte. No necesitan usuario ni clave.
+                    </p>
+                    <div className="space-y-2">
+                      {asistentesDraft.map((a, i) => (
+                        <div key={i} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
+                          <input type="text" value={a.nombre} placeholder="Nombre"
+                            aria-label={`Nombre de la asistente ${i + 1}`}
+                            onChange={(e) => updateAsistente(i, 'nombre', e.target.value)}
+                            className="input-inalde !py-2" />
+                          <input type="email" value={a.email} placeholder="correo@inalde.edu.co"
+                            aria-label={`Correo de la asistente ${i + 1}`}
+                            onChange={(e) => updateAsistente(i, 'email', e.target.value)}
+                            className="input-inalde !py-2" />
+                          <button type="button"
+                            onClick={() => setAsistentesDraft((prev) => prev.filter((_, j) => j !== i))}
+                            className="text-xs font-semibold text-inalde-gray hover:text-inalde-red px-2">
+                            Quitar
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <button type="button"
+                      onClick={() => setAsistentesDraft((prev) => [...prev, { nombre: '', email: '' }])}
+                      className="mt-2 text-xs font-semibold text-inalde-red hover:underline">
+                      + Agregar asistente
+                    </button>
                   </div>
                 </div>
               )}
@@ -455,6 +533,13 @@ export default function Cohortes() {
                       );
                     })}
                   </div>
+
+                  {(c.asistentes_programa?.length ?? 0) > 0 && (
+                    <p className="text-inalde-gray">
+                      <span className="font-primary font-bold text-[11px] tracking-wider uppercase text-inalde-text">Asistentes de programa: </span>
+                      {c.asistentes_programa!.map((a) => `${a.nombre} (${a.email})`).join(' · ')}
+                    </p>
+                  )}
 
                   {c.hitos && c.hitos.length > 0 && (
                     <div>
