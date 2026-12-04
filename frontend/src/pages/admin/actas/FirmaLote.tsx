@@ -85,7 +85,7 @@ export default function FirmaLote() {
       // había firmado ninguna (03/12/2026: 21 llamadas, 4 firmas).
       // Sin grafismo, la línea de firma del acta quedaba vacía: va el nombre
       // escrito en cursiva como firma.
-      const r = await api.post(`/actas/lote/${cohorte}/firmar`, { rol: f.rol, nombre: f.nombre, imagen: textoAImagenFirma(f.nombre) });
+      const r = await api.post(`/actas/lote/${cohorte}/firmar`, { rol: f.rol, nombre: f.nombre, imagen: await textoAImagenFirma(f.nombre) });
       const firmadas = Number((r.data as { firmadas?: number })?.firmadas ?? 0);
       const sinTurno = Number((r.data as { sin_turno?: number })?.sin_turno ?? 0);
       const espera = sinTurno > 0

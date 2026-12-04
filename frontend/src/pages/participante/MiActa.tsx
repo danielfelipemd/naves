@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { FUENTE_FIRMA, textoAImagenFirma } from '../../lib/firmaTexto';
 import { confirmar } from '../../components/inalde/Dialogos';
 import { Header } from '../../components/inalde/Header';
 import { api } from '../../lib/api';
@@ -150,16 +151,6 @@ export default function MiActa() {
   }
 
   /** El nombre escrito se convierte en imagen: el acta siempre lleva un trazo. */
-  function textoAImagen(t: string): string {
-    const c = document.createElement('canvas');
-    c.width = 600; c.height = 160;
-    const ctx = c.getContext('2d')!;
-    ctx.fillStyle = '#1a1a1a';
-    ctx.font = 'italic 54px Georgia, serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(t, 20, 80);
-    return c.toDataURL('image/png');
-  }
 
   async function archivoAImagen(f: File) {
     setError('');
@@ -183,7 +174,7 @@ export default function MiActa() {
       img = canvasRef.current!.toDataURL('image/png');
     } else if (modo === 'texto') {
       if (!texto.trim()) { setError('Escribe tu nombre.'); return; }
-      img = textoAImagen(texto.trim());
+      img = await textoAImagenFirma(texto.trim());
     } else {
       if (!imagen) { setError('Adjunta la imagen de tu firma.'); return; }
       img = imagen;
@@ -386,7 +377,7 @@ export default function MiActa() {
               <input className="input-inalde" value={texto} onChange={(e) => setTexto(e.target.value)}
                 placeholder="Escribe tu nombre completo" />
               {texto.trim() && (
-                <p className="mt-3 text-3xl text-inalde-text" style={{ fontFamily: 'Georgia, serif', fontStyle: 'italic' }}>
+                <p className="mt-3 text-3xl text-inalde-text" style={{ fontFamily: FUENTE_FIRMA }}>
                   {texto}
                 </p>
               )}

@@ -5,6 +5,7 @@ import { formatBackendError } from '../../../lib/errors';
 import { confirmar } from '../../../components/inalde/Dialogos';
 import { CopiarEnlace } from '../../../components/inalde/CopiarEnlace';
 import { descargarPdfActa } from '../../../components/inalde/DescargarPdfActa';
+import { FUENTE_FIRMA } from '../../../lib/firmaTexto';
 
 // Actas de Grado — vista fiel del Acta v3 (dentro de /admin, sin Header propio).
 // Renderiza el Formato de Acta Proyecto de Grado MBA (versión 3) con la cadena de
@@ -77,7 +78,7 @@ function fmtFecha(f?: string | null): string {
 }
 
 // Estado de una firma dentro del acta.
-// Firmada: el grafismo al frente del nombre, o el nombre en cursiva si la firma
+// Firmada: el grafismo al frente del nombre, o el nombre en letra pegada si la firma
 // no tiene grafismo (firma en lote), igual que en el PDF (Daniel, 04/12/2026).
 function FirmaEstado({ firma }: { firma?: Firma }) {
   if (firma && firma.estado === 'firmada') {
@@ -86,7 +87,7 @@ function FirmaEstado({ firma }: { firma?: Firma }) {
       <span className="inline-flex items-center gap-2 shrink-0">
         {firma.imagen?.startsWith('data:image')
           ? <img src={firma.imagen} alt={`Firma de ${firma.nombre}`} className="h-8 max-w-[140px] object-contain" />
-          : <span className="text-base italic text-inalde-text whitespace-nowrap" style={{ fontFamily: 'Georgia, serif' }}>{firma.nombre}</span>}
+          : <span className="text-lg leading-none text-inalde-text whitespace-nowrap" style={{ fontFamily: FUENTE_FIRMA }}>{firma.nombre}</span>}
         <span className="text-xs text-green-700 font-semibold whitespace-nowrap">
           ✓ Firmada{fecha ? ` · ${fmtFecha(fecha)}` : ''}
         </span>

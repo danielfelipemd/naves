@@ -121,6 +121,22 @@ function nombreJurado(j: { nombre?: string } | string): string {
   return typeof j === 'string' ? j : (j?.nombre ?? '—');
 }
 
+// Letra pegada para la firma escrita (Great Vibes, licencia OFL, en
+// assets/fonts). Daniel, 04/12/2026: «que la letra de la firma sea más pequeña
+// y que sea como letra pegada». Sin el archivo se usa Times cursiva.
+let fuenteFirmaCache: string | null | undefined;
+function fuenteFirma(): string | null {
+  if (fuenteFirmaCache !== undefined) return fuenteFirmaCache;
+  for (const ruta of [
+    path.resolve(process.cwd(), 'assets/fonts/GreatVibes-Regular.ttf'),
+    path.resolve(process.cwd(), '../assets/fonts/GreatVibes-Regular.ttf'),
+  ]) {
+    if (fs.existsSync(ruta)) { fuenteFirmaCache = ruta; return ruta; }
+  }
+  fuenteFirmaCache = null;
+  return null;
+}
+
 /** Título de sección con banda de fondo: separa visualmente los bloques. */
 function seccion(doc: PDFKit.PDFDocument, titulo: string) {
   const ancho = doc.page.width - MARGEN * 2;
@@ -155,8 +171,9 @@ function bloqueFirma(
   if (f?.estado === 'firmada' && !conGrafismo) {
     const firmaTxt = (f.nombre || nombre || '').trim();
     if (firmaTxt) {
-      let tam = 13;
-      doc.font('Times-Italic');
+      const pegada = fuenteFirma();
+      let tam = pegada ? 14 : 12;
+      doc.font(pegada ?? 'Times-Italic');
       while (tam > 8 && doc.fontSize(tam).widthOfString(firmaTxt) > anchoB - 8) tam -= 1;
       doc.fillColor(TEXTO).fontSize(tam)
         .text(firmaTxt, x + 4, yTop + 26 - tam, { width: anchoB - 8, align: 'center', lineBreak: false });

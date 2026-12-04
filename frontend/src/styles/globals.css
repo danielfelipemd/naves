@@ -1,3 +1,10 @@
+/* Letra pegada de la firma escrita (Great Vibes, licencia OFL). */
+@font-face {
+  font-family: 'Great Vibes';
+  src: url('/fonts/GreatVibes-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

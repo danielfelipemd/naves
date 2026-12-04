@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { FUENTE_FIRMA, textoAImagenFirma } from '../../lib/firmaTexto';
 import { confirmar } from '../../components/inalde/Dialogos';
 import { useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
@@ -147,17 +148,6 @@ export default function FirmarActas() {
     setConTrazo(false);
   }
 
-  /** Convierte el nombre escrito en una imagen, para que el acta siempre lleve un trazo. */
-  function textoAImagen(t: string): string {
-    const c = document.createElement('canvas');
-    c.width = 600; c.height = 160;
-    const ctx = c.getContext('2d')!;
-    ctx.fillStyle = '#1a1a1a';
-    ctx.font = 'italic 54px Georgia, serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(t, 20, 80);
-    return c.toDataURL('image/png');
-  }
 
   async function archivoAImagen(f: File) {
     setError('');
@@ -180,7 +170,7 @@ export default function FirmarActas() {
       img = canvasRef.current!.toDataURL('image/png');
     } else if (modo === 'texto') {
       if (!texto.trim()) { setError('Escribe tu nombre para generar la firma.'); return; }
-      img = textoAImagen(texto.trim());
+      img = await textoAImagenFirma(texto.trim());
     } else {
       if (!imagen) { setError('Adjunta la imagen de tu firma.'); return; }
       img = imagen;
@@ -389,7 +379,7 @@ export default function FirmarActas() {
       {modo === 'texto' && (
         <div className="mb-4">
           <input value={texto} onChange={(e) => setTexto(e.target.value)} className="input-inalde" placeholder="Tu nombre" />
-          <p className="mt-2 text-2xl italic text-inalde-text" style={{ fontFamily: 'Georgia, serif' }}>{texto || '—'}</p>
+          <p className="mt-2 text-3xl text-inalde-text" style={{ fontFamily: FUENTE_FIRMA }}>{texto || '—'}</p>
         </div>
       )}
 
