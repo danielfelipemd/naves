@@ -8,7 +8,9 @@ import { api } from '../../../lib/api';
 // reporte Word (.docx) descargable. Solo lectura salvo el formulario.
 
 interface Fila {
+  criterio_id?: number;
   criterio: string;
+  criterio_en?: string | null; // nombre oficial en inglés (v_resumen)
   lo: string;
   n: number;
   pct_on_standard: number;
@@ -284,7 +286,7 @@ export default function AolExport() {
                 <table className="w-full border-collapse bg-white">
                   <thead>
                     <tr className="bg-inalde-text text-white">
-                      {['Criterio', 'LO', 'n', '% on standard', 'Excede', 'Cumple', 'No cumple'].map((h, i) => (
+                      {['Trait', 'LO', 'n', '% on standard', 'Excede', 'Cumple', 'No cumple'].map((h, i) => (
                         <th key={i} className="text-left font-primary font-bold text-[0.68rem] tracking-widest uppercase px-3 py-2.5 whitespace-nowrap">{h}</th>
                       ))}
                     </tr>
@@ -292,7 +294,10 @@ export default function AolExport() {
                   <tbody>
                     {data.resumen_actual.map((f, i) => (
                       <tr key={i} className="border-b border-inalde-gray-light align-top">
-                        <td className="px-3 py-2.5 font-primary font-bold text-sm text-inalde-text">{f.criterio}</td>
+                        <td className="px-3 py-2.5">
+                          <p className="font-primary font-bold text-sm text-inalde-text">{f.criterio_id != null ? `${f.criterio_id}. ` : ''}{f.criterio}</p>
+                          {f.criterio_en && <p className="text-[11px] text-inalde-gray mt-0.5">{f.criterio_en}</p>}
+                        </td>
                         <td className="px-3 py-2.5 text-[0.8rem] text-inalde-gray">{f.lo}</td>
                         <td className="px-3 py-2.5 text-[0.8rem] text-inalde-gray">{f.n}</td>
                         <td className="px-3 py-2.5 text-[0.8rem] font-semibold text-inalde-text">{f.pct_on_standard}%</td>
