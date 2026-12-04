@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { confirmar, pedirTexto } from '../../../components/inalde/Dialogos';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { elegirCohorte, guardarEstadoPanelActas, leerEstadoPanelActas } from '../../../lib/estadoPanelActas';
 import { api } from '../../../lib/api';
 import { formatBackendError } from '../../../lib/errors';
 import { ThOrden, useOrdenTabla } from '../../../lib/useOrdenTabla';
@@ -182,8 +183,15 @@ export default function ActasPanel() {
   const [cohorte, setCohorte] = useState('');
   const [data, setData] = useState<Data | null>(null);
   const orden = useOrdenTabla();
-  const [busca, setBusca] = useState('');
-  const [filtroPart, setFiltroPart] = useState<'todas' | 'firmo' | 'falta'>('todas');
+  // Cohorte, búsqueda y filtro se recuerdan al ir a un acta y volver
+  // (lib/estadoPanelActas). La cohorte también va en la URL (?cohorte=), y
+  // ?ver=<id> marca el acta de la que se viene para dejarla a la vista.
+  const [params, setParams] = useSearchParams();
+  const recordado = useRef(leerEstadoPanelActas()).current;
+  const verActa = useRef(params.get('ver')).current;
+  const [resaltada, setResaltada] = useState<string | null>(verActa);
+  const [busca, setBusca] = useState(recordado.busca ?? '');
+  const [filtroPart, setFiltroPart] = useState<'todas' | 'firmo' | 'falta'>(recordado.filtro ?? 'todas');
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [okMsg, setOkMsg] = useState('');
@@ -210,9 +218,26 @@ export default function ActasPanel() {
       const r = await api.get('/admin/cohortes');
       const activas = (r.data as Cohorte[]).filter((c) => c.activa);
       setCohortes(activas);
-      if (activas[0]) setCohorte(activas[0].id);
+      const elegida = elegirCohorte(activas, params.get('cohorte'));
+      if (elegida) setCohorte(elegida);
     } catch { /* noop */ }
-  })(); }, []);
+  })(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Recordar lo elegido y dejar la cohorte en la URL (sin ?ver, que ya se usó).
+  useEffect(() => {
+    if (!cohorte) return;
+    guardarEstadoPanelActas({ cohorte, busca, filtro: filtroPart });
+    if (params.get('cohorte') !== cohorte || params.has('ver')) setParams({ cohorte }, { replace: true });
+  }, [cohorte, busca, filtroPart]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Al volver de un acta, llevarla a la vista y marcarla un momento.
+  useEffect(() => {
+    if (!data || !resaltada) return;
+    const fila = document.getElementById(`acta-${resaltada}`);
+    if (fila) fila.scrollIntoView({ block: 'center' });
+    const t = window.setTimeout(() => setResaltada(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cargar = useCallback(async () => {
     if (!cohorte) return;
@@ -265,7 +290,7 @@ export default function ActasPanel() {
       ? `Se enviará UN correo al Director de Cohorte${mbaNombre ? ` (${mbaNombre})` : ''} con su enlace para firmar el cierre. Nadie más lo recibirá. ¿Continuar?`
       : roles?.length === 1 && roles[0] === 'participante'
         ? 'Se enviará a cada participante cuya acta ya está lista (y que aún no la firmó) un correo con su enlace para revisarla y firmarla. ¿Continuar?'
-        : 'Se enviará a cada profesor, director y jurado un correo con su enlace para firmar, solo con las actas que el participante ya firmó. ¿Continuar?';
+        : 'Se enviará a cada profesor, director y jurado UN correo con su enlace para firmar todas sus actas pendientes con firma habilitada, también las que el participante aún no firmó. ¿Continuar?';
     if (!(await confirmar({ titulo: 'Enviar correos de firma', mensaje: aviso, aceptar: 'Enviar' }))) return;
     setEnviandoEnlaces(true); setResultadoEnlaces(null); setErr(''); setOkMsg('');
     try {
@@ -473,8 +498,8 @@ export default function ActasPanel() {
               <button type="button" className="btn-inalde-secondary" onClick={() => { void enviarEnlaces(['director_mba']); }} disabled={enviandoEnlaces || !!accion}>
                 {enviandoEnlaces ? 'Enviando…' : '✉️ Enviar correo al Director de Cohorte'}
               </button>
-              <Link to="/admin/actas/lote" className="btn-inalde-secondary">Ir a firma en lote →</Link>
-              <Link to="/admin/actas/impresion" className="btn-inalde-secondary">🖨️ Impresión por lotes →</Link>
+              <Link to={`/admin/actas/lote?cohorte=${cohorte}`} className="btn-inalde-secondary">Ir a firma en lote →</Link>
+              <Link to={`/admin/actas/impresion?cohorte=${cohorte}`} className="btn-inalde-secondary">🖨️ Impresión por lotes →</Link>
               <button type="button" className="btn-inalde-ghost" onClick={archivar} disabled={!!accion}>
                 {accion === 'archivar' ? 'Archivando…' : 'Archivar completas'}
               </button>
@@ -558,7 +583,8 @@ export default function ActasPanel() {
                     }).map((a) => {
                       const firmadas = a.firmas.filter((s) => s.estado === 'firmada').length;
                       return (
-                        <tr key={a.id} className="border-b border-inalde-gray-light align-top">
+                        <tr key={a.id} id={`acta-${a.id}`}
+                          className={`border-b border-inalde-gray-light align-top transition-colors duration-700 ${resaltada === String(a.id) ? 'bg-amber-50' : ''}`}>
                           <td className="px-3 py-3 font-primary font-bold text-sm text-inalde-text">{a.nombre_participante}</td>
                           <td className="px-3 py-3">
                             <span className={`inline-block text-[9px] uppercase tracking-wider font-bold px-2 py-0.5 rounded ${MODALIDAD[a.modalidad].pill}`} title={MODALIDAD[a.modalidad].largo}>

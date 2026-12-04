@@ -798,7 +798,12 @@ export async function crearEnlacesFirma(cohorteId: string, op: {
       }
       if (soloRoles.length && !soloRoles.includes(f.rol)) continue;
       if (!f.nombre) continue;
-      if (op.soloConParticipanteFirmado && !partFirmo) {
+      // El tribunal recibe TODAS sus actas con la firma habilitada, haya firmado
+      // o no el participante: un solo correo, igual que en la firma en lote
+      // (Daniel, 04/12/2026). Las «Generada» aún no tienen la firma habilitada.
+      if (ROLES_INTERNOS.includes(f.rol) && a.estado === 'generada') continue;
+      // El Director de Cohorte sigue recibiendo solo las que el participante ya firmó.
+      if (op.soloConParticipanteFirmado && !partFirmo && !ROLES_INTERNOS.includes(f.rol)) {
         if (op.esperandoParticipante && !op.esperandoParticipante.includes(a.id)) op.esperandoParticipante.push(a.id);
         continue;
       }
@@ -898,8 +903,10 @@ export async function crearEnlacesFirma(cohorteId: string, op: {
 // POST /api/actas/enlaces/:cohorteId — el admin crea los enlaces de firma de la cohorte.
 router.post('/enlaces/:cohorteId', ...soloAdmin, async (req: AuthenticatedRequest, res) => {
   try {
-    // Envío masivo: a profesores, directores y jurados solo les van las actas
-    // que el participante ya firmó (Daniel, 24/11/2026).
+    // Envío masivo: profesores, directores y jurados reciben todas sus actas con
+    // firma habilitada (Daniel, 04/12/2026; antes, 24/11, solo las que el
+    // participante ya firmó). Al Director de Cohorte, solo las ya firmadas
+    // por el participante.
     const esperando: number[] = [];
     const creados = await crearEnlacesFirma(req.params.cohorteId, {
       roles: Array.isArray(req.body?.roles) ? req.body.roles : [],

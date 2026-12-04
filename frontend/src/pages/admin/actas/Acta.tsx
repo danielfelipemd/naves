@@ -416,6 +416,8 @@ export default function Acta() {
     );
   }
 
+  // Volver a la MISMA cohorte, con esta acta a la vista (no a la primera cohorte).
+  const volverAlPanel = `/admin/actas?cohorte=${encodeURIComponent(acta.cohorte_id)}&ver=${acta.id}`;
   const esBP = acta.modalidad === 'business_plan';
   const esCaso = acta.modalidad === 'caso';
   const cerrada = ['anulada', 'archivada'].includes(acta.estado);
@@ -424,7 +426,7 @@ export default function Acta() {
   return (
     <>
       <div className="flex items-center justify-between gap-4 mb-6">
-        <Link to="/admin/actas" className="text-xs text-inalde-gray hover:text-inalde-red">← Volver al panel</Link>
+        <Link to={volverAlPanel} className="text-xs text-inalde-gray hover:text-inalde-red">← Volver al panel</Link>
         {acta.faltan.length > 0 && (
           <span className="text-[10px] uppercase tracking-wider font-semibold text-inalde-red">Faltan datos: {acta.faltan.join(', ')}</span>
         )}
@@ -621,7 +623,7 @@ export default function Acta() {
       </div>
 
       <div className="mt-8 text-center">
-        <Link to="/admin/actas" className="text-xs text-inalde-gray hover:text-inalde-red">← Volver al panel</Link>
+        <Link to={volverAlPanel} className="text-xs text-inalde-gray hover:text-inalde-red">← Volver al panel</Link>
       </div>
     </>
   );

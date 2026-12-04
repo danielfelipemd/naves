@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { pedirTexto } from '../../../components/inalde/Dialogos';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { elegirCohorte, guardarEstadoPanelActas } from '../../../lib/estadoPanelActas';
 import { api } from '../../../lib/api';
 import { formatBackendError } from '../../../lib/errors';
 
@@ -32,6 +33,8 @@ function fmt(iso: string | null): string {
 export default function Lotes() {
   const [cohortes, setCohortes] = useState<Cohorte[]>([]);
   const [cohorte, setCohorte] = useState('');
+  const [params] = useSearchParams();
+  useEffect(() => { if (cohorte) guardarEstadoPanelActas({ cohorte }); }, [cohorte]);
   const [data, setData] = useState<Data | null>(null);
   const [cargando, setCargando] = useState(false);
   const [err, setErr] = useState('');
@@ -44,7 +47,8 @@ export default function Lotes() {
       const r = await api.get('/admin/cohortes');
       const activas = (r.data as Cohorte[]).filter((c) => c.activa);
       setCohortes(activas);
-      if (activas[0]) setCohorte(activas[0].id);
+      const elegida = elegirCohorte(activas, params.get('cohorte'));
+      if (elegida) setCohorte(elegida);
     } catch { /* el selector queda vacío; el error se ve al cargar */ }
   })(); }, []);
 
@@ -199,7 +203,7 @@ export default function Lotes() {
         </>
       )}
 
-      <Link to="/admin/actas" className="text-xs text-inalde-gray hover:text-inalde-red">← Volver al panel de actas</Link>
+      <Link to={`/admin/actas?cohorte=${cohorte}`} className="text-xs text-inalde-gray hover:text-inalde-red">← Volver al panel de actas</Link>
     </>
   );
 }

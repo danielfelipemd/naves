@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { elegirCohorte, guardarEstadoPanelActas } from '../../../lib/estadoPanelActas';
 import { api } from '../../../lib/api';
 import { formatBackendError } from '../../../lib/errors';
 
@@ -33,6 +34,8 @@ const MODALIDAD: Record<Modalidad, { corto: string; pill: string }> = {
 export default function FirmaLote() {
   const [cohortes, setCohortes] = useState<Cohorte[]>([]);
   const [cohorte, setCohorte] = useState('');
+  const [params] = useSearchParams();
+  useEffect(() => { if (cohorte) guardarEstadoPanelActas({ cohorte }); }, [cohorte]);
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -44,7 +47,8 @@ export default function FirmaLote() {
       const r = await api.get('/admin/cohortes');
       const activas = (r.data as Cohorte[]).filter((c) => c.activa);
       setCohortes(activas);
-      if (activas[0]) setCohorte(activas[0].id);
+      const elegida = elegirCohorte(activas, params.get('cohorte'));
+      if (elegida) setCohorte(elegida);
     } catch { /* noop */ }
   })(); }, []);
 
@@ -111,7 +115,7 @@ export default function FirmaLote() {
             {cohortes.map((c) => <option key={c.id} value={c.id}>{c.etiqueta}</option>)}
           </select>
         </div>
-        <Link to="/admin/actas" className="btn-inalde-ghost">← Volver al panel</Link>
+        <Link to={`/admin/actas?cohorte=${cohorte}`} className="btn-inalde-ghost">← Volver al panel</Link>
       </div>
 
       {err && <div className="mb-6 rounded border-l-4 border-inalde-red bg-red-50 px-4 py-3 text-sm whitespace-pre-wrap">{err}</div>}
@@ -174,7 +178,7 @@ export default function FirmaLote() {
       )}
 
       <div className="mt-10 pt-6 border-t border-inalde-gray-light">
-        <Link to="/admin/actas" className="text-xs text-inalde-gray hover:text-inalde-red">← Volver al panel</Link>
+        <Link to={`/admin/actas?cohorte=${cohorte}`} className="text-xs text-inalde-gray hover:text-inalde-red">← Volver al panel</Link>
       </div>
     </>
   );
