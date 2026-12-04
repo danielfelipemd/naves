@@ -648,7 +648,7 @@ export default function DashboardControl() {
                 ) : (
                   <div className="flex flex-col gap-2 text-sm text-inalde-text">
                     <span>Realizadas: {data.bloque3.actas.realizadas} de {totalActas}</span>
-                    <span>Enviadas: {data.bloque3.actas.enviadas} de {totalActas}</span>
+                    <span>Con firma habilitada: {data.bloque3.actas.enviadas} de {totalActas}</span>
                     <span>Firmadas: {data.bloque3.actas.firmadas} de {totalActas}</span>
                     {!!data.bloque3.actas.faltan_datos && (
                       <span className="text-inalde-gray">

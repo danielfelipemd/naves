@@ -14,11 +14,11 @@ type Modalidad = 'business_plan' | 'caso' | 'proyecto_investigacion';
 interface ActaLote { id: string; participante: string; modalidad: Modalidad; estado: string; firmable?: boolean; }
 
 const ESTADO_LEGIBLE: Record<string, string> = {
-  enviada: 'espera al participante',
+  enviada: 'firma habilitada, espera al participante',
   en_firmas_internas: 'en firmas del tribunal',
   lista_para_cierre: 'lista para el Director de Cohorte',
   completa: 'completa',
-  generada: 'sin enviar a firma',
+  generada: 'firma sin habilitar',
 };
 interface FirmanteLote { rol: string; nombre: string; actas: ActaLote[]; }
 interface Data { firmantes: FirmanteLote[]; }

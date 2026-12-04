@@ -10,7 +10,7 @@ import { confirmar } from '../../../components/inalde/Dialogos';
 //
 // El super admin manda sobre el acta: pone él los datos que falten (jurados,
 // fecha, proyecto, director, calificación del Caso), la abre antes de tiempo
-// («Generar ahora») y la manda a firma cuando quiera («Enviar a firma»).
+// («Generar ahora») y la manda a firma cuando quiera («Habilitar firma» y los botones de correo).
 
 type Modalidad = 'business_plan' | 'caso' | 'proyecto_investigacion';
 type Nota = 'aceptado' | 'rechazado' | null;
@@ -162,7 +162,7 @@ function EditarDatos({ acta, onGuardado, onCancelar }: { acta: Acta; onGuardado:
       const reinicio = (r.data as any)?.firmas_reiniciadas ? ' Las firmas se borraron: hay que volver a enviarla.' : '';
       onGuardado(pendientes.length
         ? `Guardado en ${actas.length} acta${actas.length === 1 ? '' : 's'}. Aún falta: ${[...new Set(pendientes.flatMap((a: any) => a.faltan ?? []))].join(', ')}.${reinicio}`
-        : `Guardado en ${actas.length} acta${actas.length === 1 ? '' : 's'}. Ya se puede enviar a firma.${reinicio}`);
+        : `Guardado en ${actas.length} acta${actas.length === 1 ? '' : 's'}. Ya se puede habilitar la firma.${reinicio}`);
     } catch (e) {
       setErr(formatBackendError(e));
     } finally {
@@ -348,7 +348,7 @@ export default function Acta() {
     setAccion('generar'); setErr(''); setOkMsg('');
     try {
       await api.post(`/actas/${id}/generar`);
-      setOkMsg('Acta generada (también las de los demás autores del proyecto). Ya se puede enviar a firma.');
+      setOkMsg('Acta generada (también las de los demás autores del proyecto). Ya se puede habilitar la firma.');
     } catch (e) {
       setErr(formatBackendError(e));
     } finally {
@@ -357,13 +357,18 @@ export default function Acta() {
     }
   }
 
-  async function enviarAFirma() {
+  // soloParticipante: el correo va SOLO al participante (y a los demás autores
+  // del proyecto), no al director ni a los jurados. Lo pidió Daniel el
+  // 03/12/2026 para las actas de Caso cuyos jurados firmaron en papel.
+  async function enviarAFirma(soloParticipante = false) {
     if (!id || !acta) return;
     const cierre = acta.estado === 'lista_para_cierre';
     const bp = acta.modalidad === 'business_plan';
     if (!(await confirmar({
-      titulo: 'Enviar a firma',
-      mensaje: bp
+      titulo: soloParticipante ? 'Enviar correo solo a los participantes de este proyecto' : 'Enviar correos de firma de este proyecto',
+      mensaje: soloParticipante
+        ? 'Se enviará SOLO a cada autor del proyecto que aún no firma un correo con el enlace de su acta para revisarla y firmarla. Al director y a los jurados no se les escribe.'
+        : bp
         ? 'Se enviará a cada autor del proyecto que aún no firma un correo con el enlace de su acta para revisarla y firmarla. Al profesor y al Director de Cohorte se les manda en bloque.'
         : cierre
         ? 'Se enviará el enlace de firma del cierre al Director de Cohorte.'
@@ -372,14 +377,14 @@ export default function Acta() {
     }))) return;
     setAccion('enviar'); setErr(''); setOkMsg(''); setEnlaces(null);
     try {
-      const r = await api.post(`/actas/${id}/enviar`, {});
+      const r = await api.post(`/actas/${id}/enviar`, soloParticipante ? { roles: ['participante'] } : {});
       const lista = (r.data as any)?.enlaces ?? [];
       const sinEnviar: Array<{ participante: string; motivo: string }> = (r.data as any)?.sin_enviar ?? [];
       const nActas = ((r.data as any)?.actas ?? [id]).length;
       setEnlaces(lista);
-      const base = lista.length ? (nActas > 1 ? `Enviadas a firma las ${nActas} actas del proyecto.` : 'Acta enviada a firma.')
+      const base = lista.length ? (nActas > 1 ? `Correos de firma enviados para las ${nActas} actas del proyecto.` : 'Correos de firma enviados.')
         : bp ? 'Los autores ya firmaron: no había a quién escribir. Al profesor y al Director de Cohorte se les manda en bloque.'
-        : 'Acta enviada. No había firmantes pendientes a quién escribir en este paso.';
+        : 'No se envió ningún correo: no había firmantes pendientes en este paso.';
       const aviso = sinEnviar.length
         ? ` No se envió la de ${sinEnviar.map((s) => `${s.participante} (${s.motivo})`).join(', ')}.`
         : '';
@@ -433,7 +438,14 @@ export default function Acta() {
           )}
           {puedeEnviar && (
             <button type="button" className="btn-inalde-primary" onClick={() => { void enviarAFirma(); }} disabled={!!accion}>
-              {accion === 'enviar' ? 'Enviando…' : '✉️ Enviar a firma'}
+              {accion === 'enviar' ? 'Enviando…' : '✉️ Enviar correos de firma de este proyecto'}
+            </button>
+          )}
+          {/* En Business Plan el botón de correos ya escribe solo a los autores. */}
+          {puedeEnviar && !esBP && acta.estado !== 'lista_para_cierre'
+            && acta.firmas.find((f) => f.rol === 'participante')?.estado !== 'firmada' && (
+            <button type="button" className="btn-inalde-secondary" onClick={() => { void enviarAFirma(true); }} disabled={!!accion}>
+              {accion === 'enviar' ? 'Enviando…' : '✉️ Enviar correo solo a los participantes'}
             </button>
           )}
         </div>

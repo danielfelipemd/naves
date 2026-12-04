@@ -69,8 +69,8 @@ function firmaParticipante(a: Acta): { estado: EstadoPart; texto: string; cuando
     const t = fs.map((f) => f.firmada_en).filter(Boolean).sort().pop() ?? null;
     return { estado: 'firmo', texto: 'Firmó', cuando: t };
   }
-  if (a.enviada_en || !['generada', 'faltan_datos'].includes(a.estado)) return { estado: 'enviada', texto: 'Enviada, sin firmar', cuando: null };
-  return { estado: 'no_enviada', texto: 'No enviada', cuando: null };
+  if (a.enviada_en || !['generada', 'faltan_datos'].includes(a.estado)) return { estado: 'enviada', texto: 'Firma habilitada, sin firmar', cuando: null };
+  return { estado: 'no_enviada', texto: 'Firma sin habilitar', cuando: null };
 }
 const fechaCorta = (iso: string) => new Date(iso).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 
@@ -92,7 +92,9 @@ const MODALIDAD: Record<Modalidad, { corto: string; largo: string; pill: string 
 const ESTADO: Record<Estado, { label: string; chip: string }> = {
   faltan_datos: { label: 'Faltan datos', chip: 'bg-red-100 text-inalde-red' },
   generada: { label: 'Generada', chip: 'bg-inalde-gray-bg text-inalde-gray' },
-  enviada: { label: 'Enviada', chip: 'bg-blue-50 text-inalde-blue' },
+  // En la base sigue siendo 'enviada'; en pantalla «Firma habilitada»: «Enviada»
+  // hacía pensar que los correos ya habían salido (INALDE, 03/12/2026).
+  enviada: { label: 'Firma habilitada', chip: 'bg-blue-50 text-inalde-blue' },
   en_firmas_internas: { label: 'En firmas internas', chip: 'bg-amber-50 text-inalde-gold' },
   lista_para_cierre: { label: 'Lista para cierre', chip: 'bg-blue-100 text-inalde-blue' },
   completa: { label: 'Completa', chip: 'bg-green-100 text-green-800' },
@@ -264,7 +266,7 @@ export default function ActasPanel() {
       : roles?.length === 1 && roles[0] === 'participante'
         ? 'Se enviará a cada participante cuya acta ya está lista (y que aún no la firmó) un correo con su enlace para revisarla y firmarla. ¿Continuar?'
         : 'Se enviará a cada profesor, director y jurado un correo con su enlace para firmar, solo con las actas que el participante ya firmó. ¿Continuar?';
-    if (!(await confirmar({ titulo: 'Enviar enlaces de firma', mensaje: aviso, aceptar: 'Enviar' }))) return;
+    if (!(await confirmar({ titulo: 'Enviar correos de firma', mensaje: aviso, aceptar: 'Enviar' }))) return;
     setEnviandoEnlaces(true); setResultadoEnlaces(null); setErr(''); setOkMsg('');
     try {
       const r = await api.post(`/actas/enlaces/${cohorte}`, roles?.length ? { roles } : {});
@@ -278,7 +280,7 @@ export default function ActasPanel() {
         setErr(roles?.length === 1 && roles[0] === 'director_mba'
           ? 'No se creó ningún enlace. El cierre solo se puede firmar cuando las actas ya pasaron por las firmas internas (estado "Lista para cierre").'
           : roles?.length === 1 && roles[0] === 'participante'
-            ? 'No se envió nada: ningún participante tiene el acta lista y sin firmar. Las actas se abren al terminar cada presentación; para adelantar una, usa «Generar ahora» en el acta.'
+            ? 'No se envió nada: ningún participante tiene el acta lista y sin firmar. Las actas se generan al terminar cada presentación; para adelantar una, usa «Generar ahora» en el acta.'
             : 'No se creó ningún enlace: no hay firmas pendientes.');
       }
     } catch (e) {
@@ -334,14 +336,14 @@ export default function ActasPanel() {
   // habría pasado a «enviada» 18 actas de Caso ya firmadas en papel).
   const enviar = async () => {
     const n = (data?.actas ?? []).filter((a) => a.estado === 'generada').length;
-    if (n === 0) { setErr(''); setOkMsg('No hay actas en estado «generada» para enviar a firma.'); return; }
+    if (n === 0) { setErr(''); setOkMsg('No hay actas en estado «Generada» para habilitar.'); return; }
     if (!(await confirmar({
-      titulo: 'Enviar a firma',
-      mensaje: `Se pasarán a «enviada» las ${n} acta${n === 1 ? '' : 's'} en estado «generada» de esta cohorte. `
-        + 'No se envía ningún correo: los enlaces se mandan con los botones «✉️ Enviar…». ¿Continuar?',
-      aceptar: `Enviar ${n} acta${n === 1 ? '' : 's'}`,
+      titulo: 'Habilitar firma',
+      mensaje: `Se habilitará la firma de las ${n} acta${n === 1 ? '' : 's'} en estado «Generada» de esta cohorte. `
+        + 'No se envía ningún correo: los correos salen con los botones «✉️ Enviar correo…». ¿Continuar?',
+      aceptar: `Habilitar ${n} acta${n === 1 ? '' : 's'}`,
     }))) return;
-    await correr('enviar', () => api.post(`/actas/${cohorte}/enviar`).then(() => {}), `${n} acta${n === 1 ? '' : 's'} enviada${n === 1 ? '' : 's'} a firma.`);
+    await correr('enviar', () => api.post(`/actas/${cohorte}/enviar`).then(() => {}), `${n} acta${n === 1 ? '' : 's'} con firma habilitada. No se envió ningún correo.`);
   };
   const archivar = async () => {
     const n = (data?.actas ?? []).filter((a) => a.estado === 'completa').length;
@@ -448,26 +450,26 @@ export default function ActasPanel() {
           <div className="card-inalde p-5">
             <h2 className="font-primary font-bold text-sm uppercase tracking-widest text-inalde-red mb-4">Acciones de la cohorte</h2>
             <p className="text-xs text-inalde-gray mb-4">
-              Las actas se abren <strong>solas</strong> cuando termina la sustentación de cada
+              Las actas se generan <strong>solas</strong> cuando termina la sustentación de cada
               equipo, según el cronograma. Si quieres adelantarte, en <strong>Ver acta</strong> puedes
-              poner tú los datos (jurados, fecha, calificación), generarla y enviarla a firma
+              poner tú los datos (jurados, fecha, calificación), generarla y enviar los correos de firma
               una por una, en cualquier momento.
             </p>
             <div className="flex flex-wrap gap-3">
               <button type="button" className="btn-inalde-secondary" onClick={enviar} disabled={!!accion}>
-                {accion === 'enviar' ? 'Enviando…' : 'Enviar a firma'}
+                {accion === 'enviar' ? 'Habilitando…' : 'Habilitar firma'}
               </button>
               <button type="button" className="btn-inalde-primary" onClick={() => { void enviarEnlaces(['participante']); }} disabled={enviandoEnlaces || !!accion}>
-                {enviandoEnlaces ? 'Enviando…' : '✉️ Enviar a participantes'}
+                {enviandoEnlaces ? 'Enviando…' : '✉️ Enviar correo a participantes'}
               </button>
               <button type="button" className="btn-inalde-secondary" onClick={() => { void enviarEnlaces(); }} disabled={enviandoEnlaces || !!accion}>
-                {enviandoEnlaces ? 'Enviando enlaces…' : '✉️ Enviar enlaces de firma'}
+                {enviandoEnlaces ? 'Enviando…' : '✉️ Enviar correo a profesores, directores y jurados'}
               </button>
               {/* El cierre se pide aparte: el Director de Cohorte firma al
                   final, cuando ya pasaron las firmas internas. Mandarle su
                   enlace junto con los de todos le llegaría demasiado pronto. */}
               <button type="button" className="btn-inalde-secondary" onClick={() => { void enviarEnlaces(['director_mba']); }} disabled={enviandoEnlaces || !!accion}>
-                {enviandoEnlaces ? 'Enviando…' : '✉️ Solo al Director de Cohorte'}
+                {enviandoEnlaces ? 'Enviando…' : '✉️ Enviar correo al Director de Cohorte'}
               </button>
               <Link to="/admin/actas/lote" className="btn-inalde-secondary">Ir a firma en lote →</Link>
               <Link to="/admin/actas/impresion" className="btn-inalde-secondary">🖨️ Impresión por lotes →</Link>
