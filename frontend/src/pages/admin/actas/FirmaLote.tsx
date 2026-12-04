@@ -149,7 +149,9 @@ export default function FirmaLote() {
                           <span className={`text-[9px] uppercase tracking-wider font-bold px-2 py-0.5 rounded ${MODALIDAD[a.modalidad].pill}`}>{MODALIDAD[a.modalidad].corto}</span>
                           <span className="flex-1">{a.participante}</span>
                           <span className={`text-[10px] uppercase tracking-wider ${a.firmable === false ? 'text-amber-700' : 'text-inalde-gray'}`}>
-                            {ESTADO_LEGIBLE[a.estado] ?? a.estado}
+                            {a.estado === 'enviada' && a.firmable && f.rol !== 'participante'
+                              ? 'firma habilitada, el participante aún no firma'
+                              : (ESTADO_LEGIBLE[a.estado] ?? a.estado)}
                           </span>
                         </li>
                       ))}

@@ -274,10 +274,18 @@ router.get('/lote/:cohorteId', ...soloAdmin, async (req: AuthenticatedRequest, r
   res.json({ cohorte_id: req.params.cohorteId, firmantes: [...grupos.values()] });
 });
 
-/** Qué actas firma la firma en lote para un rol, según el estado del acta. */
+/**
+ * Qué actas firma la firma en lote para un rol, según el estado del acta.
+ *
+ * El tribunal (profesor, director de proyecto, jurados) firma en cuanto la
+ * firma está habilitada, haya firmado o no el participante (Daniel,
+ * 04/12/2026: «el director debe poder firmar en cualquier momento»). Antes
+ * solo firmaba en «en_firmas_internas» y la directora de 6 Casos veía «FIRMAR
+ * LAS 0 ACTAS». El acta no se completa hasta que firmen todos (avanzarEstado).
+ */
 function esTurnoEnLote(rol: string, estado: string): boolean {
   return rol === 'participante' ? estado === 'enviada'
-    : ROLES_INTERNOS.includes(rol) ? estado === 'en_firmas_internas'
+    : ROLES_INTERNOS.includes(rol) ? ['enviada', 'en_firmas_internas'].includes(estado)
     : rol === 'director_mba' ? estado === 'lista_para_cierre' : false;
 }
 
