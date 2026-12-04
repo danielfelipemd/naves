@@ -72,6 +72,19 @@ export default function FirmarActas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dibujando = useRef(false);
   const hayTrazo = useRef(false);
+  // Solo para la pantalla: el letrero «Dibuja tu firma aquí» se quita al primer trazo.
+  const [conTrazo, setConTrazo] = useState(false);
+  // ¿Se ve ya el recuadro de firma? Mientras no, flota el botón «Ir a firmar».
+  const zonaFirma = useRef<HTMLDivElement>(null);
+  const [firmaVisible, setFirmaVisible] = useState(false);
+  useEffect(() => {
+    const el = zonaFirma.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([e]) => setFirmaVisible(e.isIntersecting), { threshold: 0.15 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [cargando, errorCarga, exito]);
+  const irAFirmar = () => zonaFirma.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   useEffect(() => { (async () => {
     try {
@@ -122,6 +135,7 @@ export default function FirmarActas() {
     ctx.lineTo(x, y);
     ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.stroke();
+    if (!hayTrazo.current) setConTrazo(true);
     hayTrazo.current = true;
   }
   function terminar() { dibujando.current = false; }
@@ -130,6 +144,7 @@ export default function FirmarActas() {
     if (!c) return;
     c.getContext('2d')!.clearRect(0, 0, c.width, c.height);
     hayTrazo.current = false;
+    setConTrazo(false);
   }
 
   /** Convierte el nombre escrito en una imagen, para que el acta siempre lleve un trazo. */
@@ -244,10 +259,20 @@ export default function FirmarActas() {
     <Marco>
       <p className="section-subtitle mb-1">Acta de Entrega de Trabajo de Grado</p>
       <h1 className="section-title mb-1">Firma de actas</h1>
-      <p className="text-inalde-gray text-sm mb-6">
+      <p className="text-inalde-gray text-sm mb-4">
         <strong className="text-inalde-text">{d.firmante.nombre}</strong>
         {' · '}{ROL_LABEL[d.firmante.rol] ?? d.firmante.rol}
       </p>
+
+      {/* Cómo se firma, dicho arriba: antes la firma quedaba debajo del acta, sin
+          aviso, y la gente no encontraba dónde firmar (INALDE, 04/12/2026). */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded border-l-4 border-inalde-red bg-inalde-red/5 px-4 py-3 mb-6">
+        <p className="flex-1 text-sm text-inalde-text">
+          <strong>Para firmar:</strong> <strong>1.</strong> Revisa {d.actas.length === 1 ? 'el acta' : 'las actas'}.{' '}
+          <strong>2.</strong> Baja a <strong>«Firma aquí»</strong>, dibuja o escribe tu firma y pulsa <strong>«Firmar»</strong>.
+        </p>
+        <button type="button" onClick={irAFirmar} className="btn-inalde-primary whitespace-nowrap">✍️ Ir a firmar ↓</button>
+      </div>
 
       {/* Documento + índice. El acta abierta ocupa el espacio principal: lo que
           se firma debe poder leerse, no solo contarse en una lista. */}
@@ -267,7 +292,7 @@ export default function FirmarActas() {
             <object
               data={`/api/actas/firmar/${encodeURIComponent(token)}/acta/${abierta}/pdf#toolbar=1&view=FitH`}
               type="application/pdf"
-              className="w-full h-[560px]"
+              className="w-full h-[460px]"
               aria-label="Acta en revisión"
             >
               {/* Los navegadores móviles no incrustan PDF: se ofrece abrirlo aparte. */}
@@ -280,7 +305,7 @@ export default function FirmarActas() {
               </div>
             </object>
           ) : (
-            <div className="h-[560px] flex items-center justify-center text-sm text-inalde-gray">
+            <div className="h-[460px] flex items-center justify-center text-sm text-inalde-gray">
               Selecciona un acta para leerla.
             </div>
           )}
@@ -295,7 +320,7 @@ export default function FirmarActas() {
               Revisadas {leidas.size} de {d.actas.length}
             </p>
           </div>
-          <div className="overflow-auto max-h-[500px] divide-y divide-inalde-gray-light">
+          <div className="overflow-auto max-h-[400px] divide-y divide-inalde-gray-light">
             {d.actas.map((a) => {
               const activa = abierta === a.id;
               const vista = leidas.has(a.id);
@@ -321,7 +346,13 @@ export default function FirmarActas() {
         </div>
       </div>
 
-      <p className="text-xs uppercase tracking-wider font-semibold text-inalde-gray mb-2">Tu firma</p>
+      <div ref={zonaFirma} id="firma" className="scroll-mt-6 rounded-lg border-2 border-inalde-red p-5 sm:p-6 bg-white">
+      <h2 className="font-primary font-bold text-lg text-inalde-red mb-1">✍️ Firma aquí</h2>
+      <p className="text-sm text-inalde-gray mb-3">
+        {modo === 'trazo' ? 'Dibuja tu firma con el mouse o con el dedo dentro del recuadro blanco. También puedes escribir tu nombre o adjuntar una imagen.'
+          : modo === 'texto' ? 'Escribe tu nombre completo: se usará como tu firma.'
+          : 'Adjunta una imagen de tu firma (PNG o JPG).'}
+      </p>
       <div className="flex gap-2 mb-3">
         {([['trazo', 'Dibujar'], ['texto', 'Escribir'], ['imagen', 'Adjuntar']] as const).map(([m, label]) => (
           <button key={m} type="button" onClick={() => { setModo(m); setError(''); }}
@@ -335,13 +366,20 @@ export default function FirmarActas() {
 
       {modo === 'trazo' && (
         <div className="mb-4">
-          <canvas
-            ref={canvasRef}
-            width={900} height={260}
-            onMouseDown={empezar} onMouseMove={mover} onMouseUp={terminar} onMouseLeave={terminar}
-            onTouchStart={empezar} onTouchMove={mover} onTouchEnd={terminar}
-            className="w-full h-[130px] border-2 border-dashed border-inalde-gray-light rounded bg-white touch-none cursor-crosshair"
-          />
+          <div className="relative">
+            <canvas
+              ref={canvasRef}
+              width={900} height={260}
+              onMouseDown={empezar} onMouseMove={mover} onMouseUp={terminar} onMouseLeave={terminar}
+              onTouchStart={empezar} onTouchMove={mover} onTouchEnd={terminar}
+              className="w-full h-[160px] border-2 border-dashed border-inalde-red/50 rounded bg-white touch-none cursor-crosshair"
+            />
+            {!conTrazo && (
+              <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-inalde-gray/60 text-lg italic">
+                Dibuja tu firma aquí
+              </span>
+            )}
+          </div>
           <button type="button" onClick={limpiarTrazo} className="mt-1 text-xs text-inalde-gray hover:text-inalde-red">
             Borrar y volver a empezar
           </button>
@@ -384,14 +422,23 @@ export default function FirmarActas() {
       )}
 
       <button onClick={firmar} disabled={enviando}
-        className="btn-inalde-primary disabled:opacity-50 disabled:cursor-not-allowed">
-        {enviando ? 'Registrando tu firma…' : `Firmar ${d.actas.length} acta${d.actas.length === 1 ? '' : 's'} →`}
+        className="btn-inalde-primary w-full sm:w-auto text-base py-4 px-8 disabled:opacity-50 disabled:cursor-not-allowed">
+        {enviando ? 'Registrando tu firma…' : `✍️ Firmar ${d.actas.length === 1 ? 'el acta' : `las ${d.actas.length} actas`}`}
       </button>
 
       <p className="text-[11px] text-inalde-gray mt-4 leading-relaxed">
         Al firmar, el sistema registra la fecha, la hora y un código único de verificación.
         Firma electrónica conforme a la Ley 527 de 1999 y el Decreto 2364 de 2012.
       </p>
+      </div>
+
+      {/* Mientras el recuadro de firma no está a la vista, un botón flotante lleva a él. */}
+      {!firmaVisible && (
+        <button type="button" onClick={irAFirmar}
+          className="fixed bottom-5 right-5 z-40 btn-inalde-primary shadow-lg text-base py-3 px-6">
+          ✍️ Ir a firmar
+        </button>
+      )}
     </Marco>
   );
 }
