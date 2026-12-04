@@ -112,6 +112,11 @@ function fmtFechaHora(iso?: string | null): string {
   return d.toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' });
 }
 
+/** Para emparejar nombres: «Vicaria» y «Vicaría» son la misma persona. */
+function sinTildes(x: string): string {
+  return x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleLowerCase('es');
+}
+
 function nombreJurado(j: { nombre?: string } | string): string {
   return typeof j === 'string' ? j : (j?.nombre ?? '—');
 }
@@ -135,11 +140,27 @@ function bloqueFirma(
 ) {
   const yTop = doc.y;
   // Espacio para el trazo, encima de la línea.
+  let conGrafismo = false;
   if (f?.estado === 'firmada' && f.imagen && f.imagen.startsWith('data:image')) {
     try {
       const b64 = f.imagen.split(',')[1] ?? '';
       doc.image(Buffer.from(b64, 'base64'), x + 4, yTop, { fit: [anchoB - 8, 26], align: 'center' });
+      conGrafismo = true;
     } catch { /* una firma ilegible no debe impedir imprimir el acta */ }
+  }
+  // Firma sin grafismo (las de firma en lote, entre otras): va el nombre del
+  // firmante escrito en cursiva sobre la línea. INALDE devolvió actas porque
+  // la línea quedaba vacía: «siempre debe aparecer o el grafismo o el nombre»
+  // (Daniel, 04/12/2026).
+  if (f?.estado === 'firmada' && !conGrafismo) {
+    const firmaTxt = (f.nombre || nombre || '').trim();
+    if (firmaTxt) {
+      let tam = 13;
+      doc.font('Times-Italic');
+      while (tam > 8 && doc.fontSize(tam).widthOfString(firmaTxt) > anchoB - 8) tam -= 1;
+      doc.fillColor(TEXTO).fontSize(tam)
+        .text(firmaTxt, x + 4, yTop + 26 - tam, { width: anchoB - 8, align: 'center', lineBreak: false });
+    }
   }
   const yLinea = yTop + 30;
   doc.moveTo(x, yLinea).lineTo(x + anchoB, yLinea).strokeColor(TEXTO).lineWidth(0.8).stroke();
@@ -197,7 +218,7 @@ function firmantesDelActa(a: ActaPdfData): Firmante[] {
    */
   const firmaDeJurado = (nombre: string) =>
     a.firmas?.find((f) => (f.rol ?? '').toLowerCase().includes('jurado')
-      && (f.nombre ?? '').trim().toLocaleLowerCase('es') === nombre.trim().toLocaleLowerCase('es'));
+      && sinTildes(f.nombre ?? '') === sinTildes(nombre));
 
   const lista: Firmante[] = [
     { nombre: a.nombre_participante, cargo: 'Participante · autor del trabajo de grado', firma: firmaDe('participante') },

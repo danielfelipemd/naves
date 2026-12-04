@@ -19,7 +19,7 @@ type Nota = 'aceptado' | 'rechazado' | null;
 const ESCALA = ['A', 'B+', 'B', 'B-', 'C'] as const;
 type Calificacion = (typeof ESCALA)[number];
 
-interface Firma { rol: string; nombre: string; estado: string; fecha?: string | null; }
+interface Firma { rol: string; nombre: string; estado: string; fecha?: string | null; firmada_en?: string | null; imagen?: string | null; }
 type Jurado = string | { nombre: string; email?: string };
 interface Ajuste {
   nombre_proyecto?: string | null;
@@ -77,11 +77,19 @@ function fmtFecha(f?: string | null): string {
 }
 
 // Estado de una firma dentro del acta.
+// Firmada: el grafismo al frente del nombre, o el nombre en cursiva si la firma
+// no tiene grafismo (firma en lote), igual que en el PDF (Daniel, 04/12/2026).
 function FirmaEstado({ firma }: { firma?: Firma }) {
   if (firma && firma.estado === 'firmada') {
+    const fecha = firma.firmada_en ?? firma.fecha;
     return (
-      <span className="text-xs text-green-700 font-semibold whitespace-nowrap">
-        ✓ Firmada{firma.fecha ? ` · ${fmtFecha(firma.fecha)}` : ''}
+      <span className="inline-flex items-center gap-2 shrink-0">
+        {firma.imagen?.startsWith('data:image')
+          ? <img src={firma.imagen} alt={`Firma de ${firma.nombre}`} className="h-8 max-w-[140px] object-contain" />
+          : <span className="text-base italic text-inalde-text whitespace-nowrap" style={{ fontFamily: 'Georgia, serif' }}>{firma.nombre}</span>}
+        <span className="text-xs text-green-700 font-semibold whitespace-nowrap">
+          ✓ Firmada{fecha ? ` · ${fmtFecha(fecha)}` : ''}
+        </span>
       </span>
     );
   }
@@ -93,7 +101,7 @@ function BloqueFirma({ titulo, nombre, cargo, firma }: { titulo: string; nombre?
   return (
     <div className="border-t-2 border-inalde-text pt-2 mt-8">
       <p className="text-[0.65rem] uppercase tracking-wider font-semibold text-inalde-gray">{titulo}</p>
-      <div className="flex items-baseline justify-between gap-3 mt-1">
+      <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-1 mt-1">
         <p className="font-primary font-bold text-sm text-inalde-text">{nombre || '—'}</p>
         <FirmaEstado firma={firma} />
       </div>
@@ -298,9 +306,10 @@ export default function Acta() {
    */
   function firmaDeJurado(nombre: string): Firma | undefined {
     if (!acta) return undefined;
-    const n = nombre.trim().toLocaleLowerCase('es');
-    return acta.firmas.find((f) => f.rol.toLowerCase().includes('jurado')
-      && (f.nombre ?? '').trim().toLocaleLowerCase('es') === n);
+    // Sin tildes ni mayúsculas: «Vicaria» y «Vicaría» son la misma persona.
+    const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleLowerCase('es');
+    const n = norm(nombre);
+    return acta.firmas.find((f) => f.rol.toLowerCase().includes('jurado') && norm(f.nombre ?? '') === n);
   }
 
   async function guardarObs() {
@@ -372,6 +381,24 @@ export default function Acta() {
     } catch (e) {
       setErr(formatBackendError(e));
     } finally { setBajandoPdf(false); }
+  }
+
+  // Copia firmada a coordinación y asistentes, solo cuando el super admin la
+  // ordena (la automática quedó apagada: Daniel, 04/12/2026).
+  const [enviandoCopia, setEnviandoCopia] = useState(false);
+  async function enviarCopia() {
+    if (!id || !acta) return;
+    if (!(await confirmar('Se enviará el PDF firmado de esta acta a los correos de «Copia de actas firmadas» de su modalidad y a las asistentes de programa de su cohorte. ¿Enviar?'))) return;
+    setEnviandoCopia(true); setErr(''); setOkMsg('');
+    try {
+      const r = await api.post(`/actas/${id}/enviar-copia`, {}, { timeout: 120000 });
+      const d = r.data as { enviada?: string[]; fallida?: string[] };
+      const ok = d.enviada?.length ?? 0; const mal = d.fallida?.length ?? 0;
+      if (mal) setErr(`Copia enviada a ${ok} correo${ok === 1 ? '' : 's'}; falló en ${mal}: ${d.fallida!.join(', ')}`);
+      else setOkMsg(`Copia firmada enviada a ${ok} correo${ok === 1 ? '' : 's'}.`);
+    } catch (e) {
+      setErr(formatBackendError(e));
+    } finally { setEnviandoCopia(false); }
   }
 
   // Enlaces de firma SIN mandar correo, para pasarlos por WhatsApp u otro medio
@@ -479,6 +506,11 @@ export default function Acta() {
           <button type="button" className="btn-inalde-secondary" onClick={() => { void descargarPdf(); }} disabled={bajandoPdf}>
             {bajandoPdf ? 'Preparando PDF…' : '📄 Descargar PDF con firmas'}
           </button>
+          {acta.estado === 'completa' && (
+            <button type="button" className="btn-inalde-secondary" onClick={() => { void enviarCopia(); }} disabled={enviandoCopia}>
+              {enviandoCopia ? 'Enviando copia…' : '✉️ Enviar copia firmada'}
+            </button>
+          )}
           {!cerrada && (
           <button type="button" className="btn-inalde-secondary" onClick={() => setEditando((v) => !v)} disabled={!!accion}>
             {editando ? 'Cerrar edición' : '✏️ Editar datos'}
@@ -584,7 +616,7 @@ export default function Acta() {
           {/* Participante */}
           <div className="mb-6">
             <p className="text-[0.65rem] uppercase tracking-wider font-semibold text-inalde-gray">Nombre del participante</p>
-            <div className="flex items-baseline justify-between gap-3 border-b border-inalde-gray-light py-1">
+            <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-1 border-b border-inalde-gray-light py-1">
               <p className="text-sm font-semibold text-inalde-text">{acta.nombre_participante}</p>
               <FirmaEstado firma={firmaDe('participante')} />
             </div>
@@ -598,10 +630,13 @@ export default function Acta() {
 
           {/* Director del proyecto */}
           <div className="mb-6">
-            <p className="text-[0.65rem] uppercase tracking-wider font-semibold text-inalde-gray">Director del proyecto</p>
-            <div className="flex items-baseline justify-between gap-3 border-b border-inalde-gray-light py-1">
+            {/* En Business Plan firma el Profesor NAVES, con rol «profesor»: buscar
+                solo «director de proyecto» dejaba su firma en «Pendiente» aunque ya
+                había firmado y no había cómo volver a firmar (Daniel, 04/12/2026). */}
+            <p className="text-[0.65rem] uppercase tracking-wider font-semibold text-inalde-gray">{esBP ? 'Profesor NAVES' : 'Director del proyecto'}</p>
+            <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-1 border-b border-inalde-gray-light py-1">
               <p className="text-sm text-inalde-text">{acta.director_nombre || '—'}</p>
-              <FirmaEstado firma={firmaDe('director de proyecto', 'director_proyecto', 'director del proyecto')} />
+              <FirmaEstado firma={esBP ? firmaDe('profesor') : firmaDe('director de proyecto', 'director_proyecto', 'director del proyecto')} />
             </div>
           </div>
 
@@ -617,7 +652,7 @@ export default function Acta() {
                 {acta.jurados.map((j, i) => {
                   const nombre = nombreJurado(j);
                   return (
-                    <div key={i} className="flex items-baseline justify-between gap-3 border-b border-inalde-gray-light py-1">
+                    <div key={i} className="flex items-center justify-between flex-wrap gap-x-3 gap-y-1 border-b border-inalde-gray-light py-1">
                       <p className="text-sm text-inalde-text">Jurado {i + 1}: {nombre}</p>
                       <FirmaEstado firma={firmaDeJurado(nombre)} />
                     </div>

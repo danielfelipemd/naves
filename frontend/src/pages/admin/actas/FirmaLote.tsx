@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { elegirCohorte, guardarEstadoPanelActas } from '../../../lib/estadoPanelActas';
 import { api } from '../../../lib/api';
+import { textoAImagenFirma } from '../../../lib/firmaTexto';
 import { formatBackendError } from '../../../lib/errors';
 
 // Actas de Grado — firma en lote (dentro de /admin, sin Header propio). Cada
@@ -82,7 +83,9 @@ export default function FirmaLote() {
       // El mensaje sale de lo que el SERVIDOR dice que firmó. Antes decía
       // «{nombre} firmó sus actas» sin leer la respuesta, también cuando no se
       // había firmado ninguna (03/12/2026: 21 llamadas, 4 firmas).
-      const r = await api.post(`/actas/lote/${cohorte}/firmar`, { rol: f.rol, nombre: f.nombre });
+      // Sin grafismo, la línea de firma del acta quedaba vacía: va el nombre
+      // escrito en cursiva como firma.
+      const r = await api.post(`/actas/lote/${cohorte}/firmar`, { rol: f.rol, nombre: f.nombre, imagen: textoAImagenFirma(f.nombre) });
       const firmadas = Number((r.data as { firmadas?: number })?.firmadas ?? 0);
       const sinTurno = Number((r.data as { sin_turno?: number })?.sin_turno ?? 0);
       const espera = sinTurno > 0

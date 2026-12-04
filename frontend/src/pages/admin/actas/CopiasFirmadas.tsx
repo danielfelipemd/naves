@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../../lib/api';
 import { formatBackendError } from '../../../lib/errors';
 
-// A quién le llega sola la copia en PDF de cada acta cuando queda con todas sus
+// A quién le llega la copia en PDF de cada acta cuando queda con todas sus
 // firmas, por modalidad. Es configuración general (no depende de la cohorte).
 // Una modalidad sin correos no manda copia.
 
@@ -20,6 +20,23 @@ export default function CopiasFirmadas() {
   const [nuevo, setNuevo] = useState<Record<Modalidad, string>>({ caso: '', business_plan: '', proyecto_investigacion: '' });
   const [guardando, setGuardando] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+
+  // Copia automática al completarse: apagada por defecto (Daniel, 04/12/2026).
+  const [auto, setAuto] = useState<boolean | null>(null);
+  useEffect(() => {
+    api.get('/actas/config/copias/auto').then((r) => setAuto(!!(r.data as any)?.activa)).catch(() => setAuto(null));
+  }, []);
+  const cambiarAuto = async (activa: boolean) => {
+    if (activa && !window.confirm('Con esto, cada acta que quede con todas sus firmas se enviará SOLA a estos correos y a las asistentes de su cohorte.\n\n¿Encender la copia automática?')) return;
+    setGuardando(true); setMsg(null);
+    try {
+      const r = await api.put('/actas/config/copias/auto', { activa });
+      setAuto(!!(r.data as any)?.activa);
+      setMsg({ ok: true, texto: activa ? 'Copia automática encendida.' : 'Copia automática apagada: las copias salen solo con «Enviar copia firmada» en cada acta.' });
+    } catch (e) {
+      setMsg({ ok: false, texto: formatBackendError(e) });
+    } finally { setGuardando(false); }
+  };
 
   useEffect(() => {
     api.get('/actas/config/copias')
@@ -55,10 +72,20 @@ export default function CopiasFirmadas() {
   return (
     <section className="card-inalde p-5">
       <h2 className="font-primary font-bold text-sm uppercase tracking-widest text-inalde-red mb-1">Copia de actas firmadas</h2>
-      <p className="text-xs text-inalde-gray mb-4">
-        Cuando un acta queda con <strong>todas sus firmas</strong>, el sistema manda sola una copia en PDF a
-        estos correos. Vale para todas las cohortes. Si una modalidad no tiene correos, no se manda copia.
+      <p className="text-xs text-inalde-gray mb-3">
+        A quién le llega la copia en PDF de un acta con <strong>todas sus firmas</strong> (además de las asistentes de
+        programa de su cohorte). Vale para todas las cohortes. Si una modalidad no tiene correos, no se manda copia.
       </p>
+      <label className="flex items-start gap-2 mb-4 text-sm cursor-pointer">
+        <input type="checkbox" className="mt-1" checked={!!auto} disabled={auto === null || guardando}
+          onChange={(e) => { void cambiarAuto(e.target.checked); }} />
+        <span>
+          <strong>Enviar la copia automáticamente</strong> cuando el acta se complete.
+          <span className="block text-xs text-inalde-gray">
+            {auto ? 'Encendido: cada acta completa sale sola.' : 'Apagado: la copia sale solo cuando la mandas con «✉️ Enviar copia firmada», dentro de cada acta.'}
+          </span>
+        </span>
+      </label>
 
       {msg && (
         <div className={`mb-3 rounded border-l-4 px-3 py-2 text-xs ${msg.ok ? 'border-green-600 bg-green-50 text-green-800' : 'border-inalde-red bg-red-50'}`}>

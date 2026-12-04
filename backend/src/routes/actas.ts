@@ -13,7 +13,7 @@ import { decryptPII } from '../auth/crypto.js';
 import { config } from '../config.js';
 import { esCalificacion } from '../services/actas/calificacion.js';
 import { nombreCanonico } from '../lib/nombresRegistrados.js';
-import { enviarCopiaActaFirmada, enFilaDeCorreo, leerCopias, guardarCopias, normalizarCopias } from '../services/actas/copia-firmadas.js';
+import { enviarCopiaActaFirmada, enFilaDeCorreo, leerCopias, guardarCopias, normalizarCopias, copiaAlCompletar, copiaAutomaticaActiva, guardarCopiaAutomatica } from '../services/actas/copia-firmadas.js';
 
 // =====================================================================
 // Actas de Entrega de Trabajo de Grado.
@@ -387,7 +387,7 @@ router.post('/lote/:cohorteId/firmar', ...soloAdmin, async (req: AuthenticatedRe
     }
     firmadas++;
     // Acta recién completa: copia a los correos configurados (en segundo plano).
-    if (nuevoEstado === 'completa' && a.estado !== 'completa') void enviarCopiaActaFirmada(a.id);
+    if (nuevoEstado === 'completa' && a.estado !== 'completa') void copiaAlCompletar(a.id);
   }
   // El conteo solo refleja lo realmente guardado; si algo falló se dice.
   if (fallidas.length > 0) {
@@ -1072,7 +1072,7 @@ router.post('/firmar/:token', async (req, res) => {
     }
     firmadas++;
     // Acta recién completa: copia a los correos configurados (en segundo plano).
-    if (nuevoEstado === 'completa' && a.estado !== 'completa') void enviarCopiaActaFirmada(a.id);
+    if (nuevoEstado === 'completa' && a.estado !== 'completa') void copiaAlCompletar(a.id);
   }
 
   // El enlace solo se quema si TODAS las actas quedaron guardadas. Las que ya
@@ -1245,7 +1245,7 @@ router.post('/mi-acta/firmar', ...soloParticipante, async (req: AuthenticatedReq
     console.error('[actas.mi-acta] no se pudo guardar la firma del participante', a.id, error.message);
     return res.status(500).json({ error: 'FIRMA_NO_GUARDADA', mensaje: 'No pudimos registrar tu firma. Inténtalo de nuevo en unos minutos.' });
   }
-  if (nuevoEstado === 'completa' && a.estado !== 'completa') void enviarCopiaActaFirmada(a.id);
+  if (nuevoEstado === 'completa' && a.estado !== 'completa') void copiaAlCompletar(a.id);
 
   res.json({ ok: true, estado: nuevoEstado });
 });
@@ -1268,6 +1268,30 @@ router.put('/config/copias', ...soloAdmin, async (req: AuthenticatedRequest, res
   const { error } = await guardarCopias(r.valor, String(por));
   if (error) return res.status(500).json({ error: 'NO_GUARDADO', mensaje: error });
   res.json(r.valor);
+});
+
+// GET/PUT /api/actas/config/copias/auto — si la copia sale sola al completarse
+// el acta. Apagada por defecto (Daniel, 04/12/2026).
+router.get('/config/copias/auto', ...soloAdmin, async (_req: AuthenticatedRequest, res) => {
+  res.json({ activa: await copiaAutomaticaActiva() });
+});
+
+router.put('/config/copias/auto', ...soloAdmin, async (req: AuthenticatedRequest, res) => {
+  const activa = req.body?.activa === true;
+  const { error } = await guardarCopiaAutomatica(activa, String(req.user?.sub ?? 'super_admin'));
+  if (error) return res.status(500).json({ error: 'NO_GUARDADO', mensaje: error });
+  res.json({ activa });
+});
+
+// POST /api/actas/:id/enviar-copia — manda la copia firmada de ESTA acta a los
+// correos de «Copia de actas firmadas» y a las asistentes de su cohorte, cuando
+// el super admin lo ordena. Solo actas completas.
+router.post('/:id(\\d+)/enviar-copia', ...soloAdmin, async (req: AuthenticatedRequest, res) => {
+  const r = await enviarCopiaActaFirmada(req.params.id);
+  if (r.omitida === 'NO_COMPLETA') return res.status(409).json({ error: 'NO_COMPLETA', mensaje: 'El acta aún no tiene todas sus firmas.' });
+  if (r.omitida === 'SIN_CORREOS') return res.status(409).json({ error: 'SIN_CORREOS', mensaje: 'No hay correos configurados para esta modalidad ni asistentes en la cohorte.' });
+  if (r.omitida) return res.status(404).json({ error: r.omitida });
+  res.json(r);
 });
 
 router.get('/candidatos-director-mba', ...soloAdmin, async (_req: AuthenticatedRequest, res) => {

@@ -72,6 +72,36 @@ export async function guardarCopias(valor: CopiasConfig, por: string): Promise<{
   return error ? { error: error.message } : {};
 }
 
+// --- Copia automática: encendida o apagada -----------------------------
+// Daniel, 04/12/2026: «se están enviando actas a la asistente de programa sin
+// que yo lo haya ordenado». Al firmar en lote se completaron 11 actas y cada
+// una salió sola. Desde entonces la copia automática está APAGADA salvo que el
+// super admin la encienda en el panel; mientras tanto la copia sale solo con
+// el botón «Enviar copia firmada» de cada acta.
+export const CLAVE_COPIA_AUTO = 'actas_copia_auto';
+
+export async function copiaAutomaticaActiva(): Promise<boolean> {
+  const { data } = await supabaseAdmin.from('config_sistema').select('valor').eq('clave', CLAVE_COPIA_AUTO).maybeSingle();
+  return (data as any)?.valor?.activa === true;
+}
+
+export async function guardarCopiaAutomatica(activa: boolean, por: string): Promise<{ error?: string }> {
+  const { error } = await supabaseAdmin.from('config_sistema').upsert({
+    clave: CLAVE_COPIA_AUTO, valor: { activa }, actualizado_por: por, actualizado_en: new Date().toISOString(),
+  });
+  return error ? { error: error.message } : {};
+}
+
+/** Lo que llaman las rutas cuando un acta se completa: solo manda si está encendida. */
+export async function copiaAlCompletar(actaId: number | string): Promise<void> {
+  try {
+    if (!(await copiaAutomaticaActiva())) return;
+    await enviarCopiaActaFirmada(actaId);
+  } catch (e) {
+    console.error('[actas.copia] fallo la copia automática del acta', actaId, e);
+  }
+}
+
 type Enviar = (to: string, subject: string, html: string, adj?: EmailAttachment[]) => Promise<{ ok: boolean; reason?: string }>;
 
 function plantilla(a: any, modalidad: string, etiqueta: string): string {
