@@ -304,7 +304,7 @@ function selloFirmaElectronica(doc: PDFKit.PDFDocument, a: ActaPdfData) {
     .text(completa ? 'FIRMADA ELECTRÓNICAMENTE' : 'FIRMA ELECTRÓNICA EN CURSO', x, y + 6, { width: anchoS, align: 'center', characterSpacing: 0.4 });
   doc.font('Texto').fontSize(6.5)
     .text(`${firmadas} de ${firmantes.length} firmas · Ley 527 de 1999`, x, y + 16, { width: anchoS, align: 'center' });
-  doc.text('Certificado en la última página', x, y + 25, { width: anchoS, align: 'center' });
+  doc.text('Certificado en la página siguiente', x, y + 25, { width: anchoS, align: 'center' });
   doc.restore();
 }
 
@@ -445,6 +445,76 @@ function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
   }
 }
 
+/**
+ * Página aparte con el certificado de firma electrónica: integridad de la
+ * cadena y cada firma con fecha, IP y código. Va en el PDF de cada acta y,
+ * desde el 04/12/2026, también tras cada acta del lote de impresión (Daniel:
+ * «no aparece la segunda página con las firmas»).
+ */
+function paginaCertificado(doc: PDFKit.PDFDocument, a: ActaPdfData): void {
+  const ancho = doc.page.width - MARGEN * 2;
+  // --- Página de certificado de firmas -------------------------------
+  // Va aparte para no robarle espacio al acta, que debe caber en una hoja.
+  const conFirma = (a.firmas ?? []).filter((f) => f.estado === 'firmada');
+  if (conFirma.length) {
+    doc.addPage();
+    doc.rect(0, 0, doc.page.width, 4).fill(ROJO);
+    doc.fillColor(TEXTO).font('Texto-Bold').fontSize(11)
+      .text('CERTIFICADO DE FIRMA ELECTRÓNICA', MARGEN, 34, { width: ancho, align: 'center' });
+    doc.fontSize(7).fillColor(GRIS).font('Texto')
+      .text(`Acta N.º ${a.id} · ${a.nombre_participante ?? ''}`, MARGEN, doc.y + 3, { width: ancho, align: 'center' });
+    doc.y += 14;
+    doc.fontSize(7.5).fillColor(GRIS).font('Texto')
+      .text('Firma electrónica conforme a la Ley 527 de 1999 y el Decreto 2364 de 2012. '
+          + 'Cada firma incorpora el código de la anterior: alterar cualquiera rompe la cadena y el sistema lo detecta.',
+        MARGEN, doc.y, { width: ancho, align: 'justify' });
+    doc.y += 10;
+
+    // Integridad comprobada al generar este PDF, no copiada de otro lado.
+    const v = verificarCadena(a.id, a.firmas ?? []);
+    const firmantes = firmantesDelActa(a);
+    const pendientes = firmantes.filter((f) => f.firma?.estado !== 'firmada');
+    const anchoT = ancho - 20;
+    const t1 = v.valida
+      ? `Integridad verificada: las ${v.firmas_verificadas} firmas electrónicas están intactas.`
+      : `Atención: la cadena de firmas no se pudo verificar (${v.rota_en?.motivo ?? 'motivo desconocido'}).`;
+    const t2 = `${conFirma.length} de ${firmantes.length} firmas · verificado el ${fmtFechaHora(new Date().toISOString())}`;
+    const t3 = pendientes.length
+      ? `Pendiente${pendientes.length === 1 ? '' : 's'} de firma: ${pendientes.map((f) => `${f.nombre ?? '—'} (${f.cargo ?? ''})`).join(' · ')}`
+      : '';
+    // Se mide antes de pintar: la caja va debajo del texto y debe abarcarlo.
+    doc.font('Texto-Bold').fontSize(8);
+    let alto = 14 + doc.heightOfString(t1, { width: anchoT });
+    doc.font('Texto').fontSize(7);
+    alto += 2 + doc.heightOfString(t2, { width: anchoT });
+    if (t3) alto += 2 + doc.heightOfString(t3, { width: anchoT });
+    const yV = doc.y;
+    const colorV = v.valida ? '#15803d' : ROJO;
+    doc.roundedRect(MARGEN, yV, ancho, alto, 3).lineWidth(0.75)
+      .fillAndStroke(v.valida ? '#f0fdf4' : '#fef2f2', colorV);
+    doc.fillColor(colorV).font('Texto-Bold').fontSize(8).text(t1, MARGEN + 10, yV + 7, { width: anchoT });
+    doc.font('Texto').fontSize(7).text(t2, MARGEN + 10, doc.y + 2, { width: anchoT });
+    if (t3) doc.fillColor('#b45309').text(t3, MARGEN + 10, doc.y + 2, { width: anchoT });
+    doc.y = yV + alto + 12;
+
+    for (const f of conFirma) {
+      if (doc.y > doc.page.height - 110) doc.addPage();
+      const yB = doc.y;
+      doc.roundedRect(MARGEN, yB, ancho, 62, 3).strokeColor(LINEA).lineWidth(0.75).stroke();
+      doc.fontSize(9).fillColor(TEXTO).font('Texto-Bold')
+        .text(`${f.nombre ?? '—'}`, MARGEN + 10, yB + 8, { width: ancho - 20 });
+      doc.fontSize(7).fillColor(GRIS).font('Texto')
+        .text(`${f.rol.replace(/_/g, ' ')} · ${fmtFechaHora(f.firmada_en ?? f.fecha)}${f.ip ? ` · IP ${f.ip}` : ''}`,
+          MARGEN + 10, doc.y + 1, { width: ancho - 20 });
+      if (f.hash) {
+        doc.fontSize(6).fillColor(GRIS).font('Courier')
+          .text(`Código de verificación: ${f.hash}`, MARGEN + 10, doc.y + 3, { width: ancho - 20 });
+      }
+      doc.y = yB + 70;
+    }
+  }
+}
+
 export function buildActaPDF(a: ActaPdfData): Promise<Buffer> {
   return new Promise((resolve) => {
     const doc = new PDFDocument({ size: 'LETTER', margin: MARGEN, bufferPages: true });
@@ -457,68 +527,7 @@ export function buildActaPDF(a: ActaPdfData): Promise<Buffer> {
     // Encima del acta, antes de añadir la página de certificado.
     if (a.estado === 'anulada') marcaAgua(doc, a.anulada_motivo);
 
-    const ancho = doc.page.width - MARGEN * 2;
-
-    // --- Página de certificado de firmas -------------------------------
-    // Va aparte para no robarle espacio al acta, que debe caber en una hoja.
-    const conFirma = (a.firmas ?? []).filter((f) => f.estado === 'firmada');
-    if (conFirma.length) {
-      doc.addPage();
-      doc.rect(0, 0, doc.page.width, 4).fill(ROJO);
-      doc.fillColor(TEXTO).font('Texto-Bold').fontSize(11)
-        .text('CERTIFICADO DE FIRMA ELECTRÓNICA', MARGEN, 34, { width: ancho, align: 'center' });
-      doc.fontSize(7).fillColor(GRIS).font('Texto')
-        .text(`Acta N.º ${a.id} · ${a.nombre_participante ?? ''}`, MARGEN, doc.y + 3, { width: ancho, align: 'center' });
-      doc.y += 14;
-      doc.fontSize(7.5).fillColor(GRIS).font('Texto')
-        .text('Firma electrónica conforme a la Ley 527 de 1999 y el Decreto 2364 de 2012. '
-            + 'Cada firma incorpora el código de la anterior: alterar cualquiera rompe la cadena y el sistema lo detecta.',
-          MARGEN, doc.y, { width: ancho, align: 'justify' });
-      doc.y += 10;
-
-      // Integridad comprobada al generar este PDF, no copiada de otro lado.
-      const v = verificarCadena(a.id, a.firmas ?? []);
-      const firmantes = firmantesDelActa(a);
-      const pendientes = firmantes.filter((f) => f.firma?.estado !== 'firmada');
-      const anchoT = ancho - 20;
-      const t1 = v.valida
-        ? `Integridad verificada: las ${v.firmas_verificadas} firmas electrónicas están intactas.`
-        : `Atención: la cadena de firmas no se pudo verificar (${v.rota_en?.motivo ?? 'motivo desconocido'}).`;
-      const t2 = `${conFirma.length} de ${firmantes.length} firmas · verificado el ${fmtFechaHora(new Date().toISOString())}`;
-      const t3 = pendientes.length
-        ? `Pendiente${pendientes.length === 1 ? '' : 's'} de firma: ${pendientes.map((f) => `${f.nombre ?? '—'} (${f.cargo ?? ''})`).join(' · ')}`
-        : '';
-      // Se mide antes de pintar: la caja va debajo del texto y debe abarcarlo.
-      doc.font('Texto-Bold').fontSize(8);
-      let alto = 14 + doc.heightOfString(t1, { width: anchoT });
-      doc.font('Texto').fontSize(7);
-      alto += 2 + doc.heightOfString(t2, { width: anchoT });
-      if (t3) alto += 2 + doc.heightOfString(t3, { width: anchoT });
-      const yV = doc.y;
-      const colorV = v.valida ? '#15803d' : ROJO;
-      doc.roundedRect(MARGEN, yV, ancho, alto, 3).lineWidth(0.75)
-        .fillAndStroke(v.valida ? '#f0fdf4' : '#fef2f2', colorV);
-      doc.fillColor(colorV).font('Texto-Bold').fontSize(8).text(t1, MARGEN + 10, yV + 7, { width: anchoT });
-      doc.font('Texto').fontSize(7).text(t2, MARGEN + 10, doc.y + 2, { width: anchoT });
-      if (t3) doc.fillColor('#b45309').text(t3, MARGEN + 10, doc.y + 2, { width: anchoT });
-      doc.y = yV + alto + 12;
-
-      for (const f of conFirma) {
-        if (doc.y > doc.page.height - 110) doc.addPage();
-        const yB = doc.y;
-        doc.roundedRect(MARGEN, yB, ancho, 62, 3).strokeColor(LINEA).lineWidth(0.75).stroke();
-        doc.fontSize(9).fillColor(TEXTO).font('Texto-Bold')
-          .text(`${f.nombre ?? '—'}`, MARGEN + 10, yB + 8, { width: ancho - 20 });
-        doc.fontSize(7).fillColor(GRIS).font('Texto')
-          .text(`${f.rol.replace(/_/g, ' ')} · ${fmtFechaHora(f.firmada_en ?? f.fecha)}${f.ip ? ` · IP ${f.ip}` : ''}`,
-            MARGEN + 10, doc.y + 1, { width: ancho - 20 });
-        if (f.hash) {
-          doc.fontSize(6).fillColor(GRIS).font('Courier')
-            .text(`Código de verificación: ${f.hash}`, MARGEN + 10, doc.y + 3, { width: ancho - 20 });
-        }
-        doc.y = yB + 70;
-      }
-    }
+    paginaCertificado(doc, a);
 
     // --- Pie en todas las páginas --------------------------------------
     const rango = doc.bufferedPageRange();
@@ -535,7 +544,8 @@ export function buildActaPDF(a: ActaPdfData): Promise<Buffer> {
 }
 
 /**
- * Varias actas en un solo PDF, una por página, para imprimir de una vez.
+ * Varias actas en un solo PDF, cada una seguida de su certificado de firmas,
+ * para imprimir de una vez.
  *
  * Abre con una portada que dice qué contiene el lote: la carpeta física se
  * arma con esto, y sin portada nadie sabe qué hay dentro ni desde cuándo.
@@ -587,6 +597,8 @@ export function buildLoteActasPDF(actas: ActaPdfData[]): Promise<Buffer> {
       doc.addPage();
       pintarActa(doc, a);
       if (a.estado === 'anulada') marcaAgua(doc, a.anulada_motivo);
+      // Seguida de su constancia de firmas, igual que el PDF de cada acta.
+      paginaCertificado(doc, a);
     }
 
     // --- Pie con numeración global --------------------------------------
