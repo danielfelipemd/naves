@@ -80,12 +80,12 @@ function marcaAgua(doc: PDFKit.PDFDocument, motivo?: string | null) {
   const { width: W, height: H } = doc.page;
   doc.save();
   doc.rotate(-32, { origin: [W / 2, H / 2] });
-  doc.font('Helvetica-Bold').fontSize(94).fillColor('#e30613').opacity(0.16)
+  doc.font('Texto-Bold').fontSize(94).fillColor('#e30613').opacity(0.16)
     .text('ANULADA', 0, H / 2 - 62, { width: W, align: 'center', characterSpacing: 5 });
   doc.restore();
 
   doc.save().opacity(1);
-  doc.font('Helvetica-Bold').fontSize(8).fillColor('#e30613')
+  doc.font('Texto-Bold').fontSize(8).fillColor('#e30613')
     .text(`ACTA ANULADA${motivo ? ` · ${motivo}` : ''}`, MARGEN, H - 62,
       { width: W - MARGEN * 2, align: 'center' });
   doc.restore();
@@ -137,13 +137,43 @@ function fuenteFirma(): string | null {
   return null;
 }
 
+// Letra del texto INCLUIDA en el PDF (Liberation Sans, licencia OFL, mismas
+// medidas que Helvetica). Sin incluirla, cada visor ponía su propia letra y si
+// era más angosta quedaban huecos: «J uan», «TRABAJ O», «S in» (Daniel,
+// 04/12/2026). Se usa con los nombres «Texto», «Texto-Bold» y «Texto-Oblique»
+// (no con el de Helvetica: PDFKit ya la tiene cargada y no la reemplaza); si
+// faltan los archivos, esos nombres apuntan a la Helvetica del visor.
+const LETRAS_TEXTO: Array<[string, string, string]> = [
+  // [nombre en el código, archivo incluido, letra del visor si falta el archivo]
+  ['Texto', 'LiberationSans-Regular.ttf', 'Helvetica'],
+  ['Texto-Bold', 'LiberationSans-Bold.ttf', 'Helvetica-Bold'],
+  ['Texto-Oblique', 'LiberationSans-Italic.ttf', 'Helvetica-Oblique'],
+];
+let carpetaFuentesCache: string | null | undefined;
+function carpetaFuentes(): string | null {
+  if (carpetaFuentesCache !== undefined) return carpetaFuentesCache;
+  for (const dir of [path.resolve(process.cwd(), 'assets/fonts'), path.resolve(process.cwd(), '../assets/fonts')]) {
+    if (fs.existsSync(path.join(dir, LETRAS_TEXTO[0][1]))) { carpetaFuentesCache = dir; return dir; }
+  }
+  carpetaFuentesCache = null;
+  return null;
+}
+function incluirLetras(doc: PDFKit.PDFDocument) {
+  const dir = carpetaFuentes();
+  for (const [nombre, archivo, respaldo] of LETRAS_TEXTO) {
+    const ruta = dir ? path.join(dir, archivo) : null;
+    doc.registerFont(nombre, ruta && fs.existsSync(ruta) ? ruta : respaldo);
+  }
+  doc.font('Texto');
+}
+
 /** Título de sección con banda de fondo: separa visualmente los bloques. */
 function seccion(doc: PDFKit.PDFDocument, titulo: string) {
   const ancho = doc.page.width - MARGEN * 2;
   const y = doc.y;
   doc.rect(MARGEN, y, ancho, 15).fill(FONDO);
   doc.rect(MARGEN, y, 2.5, 15).fill(ROJO);
-  doc.fillColor(TEXTO).font('Helvetica-Bold').fontSize(7.5)
+  doc.fillColor(TEXTO).font('Texto-Bold').fontSize(7.5)
     .text(titulo.toUpperCase(), MARGEN + 9, y + 4.5, { characterSpacing: 1.2, width: ancho - 18 });
   doc.y = y + 21;
   doc.x = MARGEN;
@@ -181,14 +211,14 @@ function bloqueFirma(
   }
   const yLinea = yTop + 30;
   doc.moveTo(x, yLinea).lineTo(x + anchoB, yLinea).strokeColor(TEXTO).lineWidth(0.8).stroke();
-  doc.fontSize(8.5).fillColor(TEXTO).font('Helvetica-Bold')
+  doc.fontSize(8.5).fillColor(TEXTO).font('Texto-Bold')
     .text(nombre || '—', x, yLinea + 4, { width: anchoB });
   if (cargo) {
-    doc.fontSize(6.5).fillColor(GRIS).font('Helvetica')
+    doc.fontSize(6.5).fillColor(GRIS).font('Texto')
       .text(cargo, x, doc.y, { width: anchoB });
   }
   if (f?.estado === 'firmada') {
-    doc.fontSize(6).fillColor('#15803d').font('Helvetica')
+    doc.fontSize(6).fillColor('#15803d').font('Texto')
       .text(`Firmada electrónicamente · ${fmtFechaHora(f.firmada_en ?? f.fecha)}`, x, doc.y + 1, { width: anchoB });
   }
   doc.x = MARGEN;
@@ -197,9 +227,9 @@ function bloqueFirma(
 /** Campo con su etiqueta encima y una línea debajo, como el formato en papel. */
 function campo(doc: PDFKit.PDFDocument, etiqueta: string, valor: string, x: number, ancho: number) {
   const y = doc.y;
-  doc.fontSize(7).fillColor(GRIS).font('Helvetica-Bold')
+  doc.fontSize(7).fillColor(GRIS).font('Texto-Bold')
     .text(etiqueta.toUpperCase(), x, y, { characterSpacing: 0.8, width: ancho });
-  doc.fontSize(10).fillColor(TEXTO).font('Helvetica')
+  doc.fontSize(10).fillColor(TEXTO).font('Texto')
     .text(valor || '—', x, doc.y + 1, { width: ancho });
   const yLinea = doc.y + 2;
   doc.moveTo(x, yLinea).lineTo(x + ancho, yLinea).strokeColor(LINEA).lineWidth(0.5).stroke();
@@ -211,7 +241,7 @@ function campo(doc: PDFKit.PDFDocument, etiqueta: string, valor: string, x: numb
 function marcaFirma(doc: PDFKit.PDFDocument, f: FirmaActa | undefined, yRef: number, anchoUtil: number) {
   if (!f || f.estado !== 'firmada') return;
   const txt = `✓ Firmada · ${fmtFechaHora(f.firmada_en ?? f.fecha)}`;
-  doc.fontSize(7).fillColor('#15803d').font('Helvetica-Bold')
+  doc.fontSize(7).fillColor('#15803d').font('Texto-Bold')
     .text(txt, MARGEN, yRef, { width: anchoUtil, align: 'right' });
 }
 
@@ -270,9 +300,9 @@ function selloFirmaElectronica(doc: PDFKit.PDFDocument, a: ActaPdfData) {
   const y = 24;
   doc.save();
   doc.roundedRect(x, y, anchoS, 38, 3).lineWidth(1).fillAndStroke(completa ? '#f0fdf4' : '#fffbeb', color);
-  doc.fillColor(color).font('Helvetica-Bold').fontSize(7)
+  doc.fillColor(color).font('Texto-Bold').fontSize(7)
     .text(completa ? 'FIRMADA ELECTRÓNICAMENTE' : 'FIRMA ELECTRÓNICA EN CURSO', x, y + 6, { width: anchoS, align: 'center', characterSpacing: 0.4 });
-  doc.font('Helvetica').fontSize(6.5)
+  doc.font('Texto').fontSize(6.5)
     .text(`${firmadas} de ${firmantes.length} firmas · Ley 527 de 1999`, x, y + 16, { width: anchoS, align: 'center' });
   doc.text('Certificado en la última página', x, y + 25, { width: anchoS, align: 'center' });
   doc.restore();
@@ -292,11 +322,11 @@ function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
     try { doc.image(img, MARGEN, 26, { fit: [96, 34] }); } catch { /* seguir sin logo */ }
   }
   const xTexto = img ? MARGEN + 108 : MARGEN;
-  doc.fillColor(TEXTO).font('Helvetica-Bold').fontSize(9)
+  doc.fillColor(TEXTO).font('Texto-Bold').fontSize(9)
     .text('INALDE BUSINESS SCHOOL', xTexto, 30, { characterSpacing: 1.4 });
-  doc.fillColor(GRIS).font('Helvetica').fontSize(6.5)
+  doc.fillColor(GRIS).font('Texto').fontSize(6.5)
     .text('Universidad de La Sabana', xTexto, doc.y + 1);
-  doc.fillColor(GRIS).font('Helvetica').fontSize(6.5)
+  doc.fillColor(GRIS).font('Texto').fontSize(6.5)
     .text('Proceso Ejecución de Programas · Formato de Acta Proyecto de Grado MBA · Versión 3',
       xTexto, doc.y + 1, { width: doc.page.width - MARGEN - 136 - xTexto });
   selloFirmaElectronica(doc, a);
@@ -305,9 +335,9 @@ function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
 
   // --- Título --------------------------------------------------------
   doc.y = 82;
-  doc.fillColor(ORO).font('Helvetica-Bold').fontSize(7)
+  doc.fillColor(ORO).font('Texto-Bold').fontSize(7)
     .text('TRABAJO DE GRADO · MBA', MARGEN, doc.y, { width: ancho, align: 'center', characterSpacing: 2 });
-  doc.fillColor(TEXTO).font('Helvetica-Bold').fontSize(14)
+  doc.fillColor(TEXTO).font('Texto-Bold').fontSize(14)
     .text('ACTA DE ENTREGA DE TRABAJO DE GRADO', MARGEN, doc.y + 3, { width: ancho, align: 'center' });
   doc.y += 16;
 
@@ -318,8 +348,8 @@ function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
   for (const [key, label] of MODALIDADES) {
     const marcada = a.modalidad === key;
     doc.rect(x, yMod, 9, 9).lineWidth(marcada ? 1.4 : 0.8).strokeColor(marcada ? ROJO : '#bdbdbd').stroke();
-    if (marcada) doc.fillColor(ROJO).font('Helvetica-Bold').fontSize(8).text('X', x + 2.2, yMod + 1.2);
-    doc.fillColor(marcada ? TEXTO : GRIS).font(marcada ? 'Helvetica-Bold' : 'Helvetica').fontSize(8.5)
+    if (marcada) doc.fillColor(ROJO).font('Texto-Bold').fontSize(8).text('X', x + 2.2, yMod + 1.2);
+    doc.fillColor(marcada ? TEXTO : GRIS).font(marcada ? 'Texto-Bold' : 'Texto').fontSize(8.5)
       .text(label, x + 14, yMod + 1);
     x += 14 + doc.widthOfString(label) + 30;
   }
@@ -347,7 +377,7 @@ function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
 
   if (a.modalidad !== 'business_plan') {
     if (!a.jurados?.length) {
-      doc.fontSize(8.5).fillColor(ROJO).font('Helvetica-Oblique')
+      doc.fontSize(8.5).fillColor(ROJO).font('Texto-Oblique')
         .text('Pendiente: aún no se han registrado los jurados.', MARGEN, doc.y, { width: ancho });
       doc.y += 10;
     } else {
@@ -364,26 +394,26 @@ function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
     const etiqueta = `CALIFICACIÓN: ${a.calificacion}`;
     // Se mide con la misma letra y el mismo espaciado con que se pinta: si no,
     // la caja queda corta y la última letra se sale.
-    doc.font('Helvetica-Bold').fontSize(10);
+    doc.font('Texto-Bold').fontSize(10);
     const anchoCaja = doc.widthOfString(etiqueta, { characterSpacing: 1 }) + 26;
     doc.roundedRect(MARGEN, yR, anchoCaja, 20, 3)
       .fillAndStroke(aceptado ? '#f0fdf4' : '#fef2f2', aceptado ? '#15803d' : ROJO);
-    doc.fillColor(aceptado ? '#15803d' : ROJO).font('Helvetica-Bold').fontSize(10)
+    doc.fillColor(aceptado ? '#15803d' : ROJO).font('Texto-Bold').fontSize(10)
       .text(etiqueta, MARGEN + 13, yR + 6, { characterSpacing: 1 });
-    doc.fillColor(GRIS).font('Helvetica').fontSize(8)
+    doc.fillColor(GRIS).font('Texto').fontSize(8)
       .text(`${aceptado ? 'Aprobado' : 'No aprobado'} · Escala: A, B+, B, B-, C`, MARGEN + anchoCaja + 12, yR + 7);
   } else if (a.nota) {
     const etiqueta = aceptado ? 'ACEPTADO' : 'RECHAZADO';
     // Se mide con la misma letra y el mismo espaciado con que se pinta: si no,
     // la caja queda corta y la última letra se sale.
-    doc.font('Helvetica-Bold').fontSize(10);
+    doc.font('Texto-Bold').fontSize(10);
     const anchoCaja = doc.widthOfString(etiqueta, { characterSpacing: 1 }) + 26;
     doc.roundedRect(MARGEN, yR, anchoCaja, 20, 3)
       .fillAndStroke(aceptado ? '#f0fdf4' : '#fef2f2', aceptado ? '#15803d' : ROJO);
-    doc.fillColor(aceptado ? '#15803d' : ROJO).font('Helvetica-Bold').fontSize(10)
+    doc.fillColor(aceptado ? '#15803d' : ROJO).font('Texto-Bold').fontSize(10)
       .text(etiqueta, MARGEN + 13, yR + 6, { characterSpacing: 1 });
   } else {
-    doc.fillColor(GRIS).font('Helvetica-Oblique').fontSize(9)
+    doc.fillColor(GRIS).font('Texto-Oblique').fontSize(9)
       .text('Pendiente de registrar', MARGEN, yR + 4);
   }
   doc.y = yR + 28;
@@ -418,6 +448,7 @@ function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
 export function buildActaPDF(a: ActaPdfData): Promise<Buffer> {
   return new Promise((resolve) => {
     const doc = new PDFDocument({ size: 'LETTER', margin: MARGEN, bufferPages: true });
+    incluirLetras(doc);
     const chunks: Buffer[] = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
@@ -434,12 +465,12 @@ export function buildActaPDF(a: ActaPdfData): Promise<Buffer> {
     if (conFirma.length) {
       doc.addPage();
       doc.rect(0, 0, doc.page.width, 4).fill(ROJO);
-      doc.fillColor(TEXTO).font('Helvetica-Bold').fontSize(11)
+      doc.fillColor(TEXTO).font('Texto-Bold').fontSize(11)
         .text('CERTIFICADO DE FIRMA ELECTRÓNICA', MARGEN, 34, { width: ancho, align: 'center' });
-      doc.fontSize(7).fillColor(GRIS).font('Helvetica')
+      doc.fontSize(7).fillColor(GRIS).font('Texto')
         .text(`Acta N.º ${a.id} · ${a.nombre_participante ?? ''}`, MARGEN, doc.y + 3, { width: ancho, align: 'center' });
       doc.y += 14;
-      doc.fontSize(7.5).fillColor(GRIS).font('Helvetica')
+      doc.fontSize(7.5).fillColor(GRIS).font('Texto')
         .text('Firma electrónica conforme a la Ley 527 de 1999 y el Decreto 2364 de 2012. '
             + 'Cada firma incorpora el código de la anterior: alterar cualquiera rompe la cadena y el sistema lo detecta.',
           MARGEN, doc.y, { width: ancho, align: 'justify' });
@@ -458,17 +489,17 @@ export function buildActaPDF(a: ActaPdfData): Promise<Buffer> {
         ? `Pendiente${pendientes.length === 1 ? '' : 's'} de firma: ${pendientes.map((f) => `${f.nombre ?? '—'} (${f.cargo ?? ''})`).join(' · ')}`
         : '';
       // Se mide antes de pintar: la caja va debajo del texto y debe abarcarlo.
-      doc.font('Helvetica-Bold').fontSize(8);
+      doc.font('Texto-Bold').fontSize(8);
       let alto = 14 + doc.heightOfString(t1, { width: anchoT });
-      doc.font('Helvetica').fontSize(7);
+      doc.font('Texto').fontSize(7);
       alto += 2 + doc.heightOfString(t2, { width: anchoT });
       if (t3) alto += 2 + doc.heightOfString(t3, { width: anchoT });
       const yV = doc.y;
       const colorV = v.valida ? '#15803d' : ROJO;
       doc.roundedRect(MARGEN, yV, ancho, alto, 3).lineWidth(0.75)
         .fillAndStroke(v.valida ? '#f0fdf4' : '#fef2f2', colorV);
-      doc.fillColor(colorV).font('Helvetica-Bold').fontSize(8).text(t1, MARGEN + 10, yV + 7, { width: anchoT });
-      doc.font('Helvetica').fontSize(7).text(t2, MARGEN + 10, doc.y + 2, { width: anchoT });
+      doc.fillColor(colorV).font('Texto-Bold').fontSize(8).text(t1, MARGEN + 10, yV + 7, { width: anchoT });
+      doc.font('Texto').fontSize(7).text(t2, MARGEN + 10, doc.y + 2, { width: anchoT });
       if (t3) doc.fillColor('#b45309').text(t3, MARGEN + 10, doc.y + 2, { width: anchoT });
       doc.y = yV + alto + 12;
 
@@ -476,9 +507,9 @@ export function buildActaPDF(a: ActaPdfData): Promise<Buffer> {
         if (doc.y > doc.page.height - 110) doc.addPage();
         const yB = doc.y;
         doc.roundedRect(MARGEN, yB, ancho, 62, 3).strokeColor(LINEA).lineWidth(0.75).stroke();
-        doc.fontSize(9).fillColor(TEXTO).font('Helvetica-Bold')
+        doc.fontSize(9).fillColor(TEXTO).font('Texto-Bold')
           .text(`${f.nombre ?? '—'}`, MARGEN + 10, yB + 8, { width: ancho - 20 });
-        doc.fontSize(7).fillColor(GRIS).font('Helvetica')
+        doc.fontSize(7).fillColor(GRIS).font('Texto')
           .text(`${f.rol.replace(/_/g, ' ')} · ${fmtFechaHora(f.firmada_en ?? f.fecha)}${f.ip ? ` · IP ${f.ip}` : ''}`,
             MARGEN + 10, doc.y + 1, { width: ancho - 20 });
         if (f.hash) {
@@ -493,7 +524,7 @@ export function buildActaPDF(a: ActaPdfData): Promise<Buffer> {
     const rango = doc.bufferedPageRange();
     for (let i = 0; i < rango.count; i++) {
       doc.switchToPage(rango.start + i);
-      doc.fontSize(7).fillColor(GRIS).font('Helvetica')
+      doc.fontSize(7).fillColor(GRIS).font('Texto')
         .text(`INALDE Business School · Acta de Entrega de Trabajo de Grado · página ${i + 1} de ${rango.count}`,
           MARGEN, doc.page.height - 28,
           { align: 'center', width: doc.page.width - MARGEN * 2, lineBreak: false, height: 12 });
@@ -512,6 +543,7 @@ export function buildActaPDF(a: ActaPdfData): Promise<Buffer> {
 export function buildLoteActasPDF(actas: ActaPdfData[]): Promise<Buffer> {
   return new Promise((resolve) => {
     const doc = new PDFDocument({ size: 'LETTER', margin: MARGEN, bufferPages: true });
+    incluirLetras(doc);
     const chunks: Buffer[] = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
@@ -520,17 +552,17 @@ export function buildLoteActasPDF(actas: ActaPdfData[]): Promise<Buffer> {
 
     // --- Portada del lote ----------------------------------------------
     doc.rect(0, 0, doc.page.width, 4).fill(ROJO);
-    doc.fillColor(TEXTO).font('Helvetica-Bold').fontSize(9)
+    doc.fillColor(TEXTO).font('Texto-Bold').fontSize(9)
       .text('INALDE BUSINESS SCHOOL', MARGEN, 34, { characterSpacing: 1.5 });
     doc.y += 40;
-    doc.fillColor(TEXTO).font('Helvetica-Bold').fontSize(16)
+    doc.fillColor(TEXTO).font('Texto-Bold').fontSize(16)
       .text('ACTAS DE ENTREGA DE TRABAJO DE GRADO', MARGEN, doc.y, { width: ancho, align: 'center' });
     doc.y += 6;
-    doc.fillColor(GRIS).font('Helvetica').fontSize(10)
+    doc.fillColor(GRIS).font('Texto').fontSize(10)
       .text(`${actas.length} acta${actas.length === 1 ? '' : 's'} · firmadas y listas para archivar`,
         MARGEN, doc.y, { width: ancho, align: 'center' });
     doc.y += 4;
-    doc.fillColor(GRIS).font('Helvetica').fontSize(8)
+    doc.fillColor(GRIS).font('Texto').fontSize(8)
       .text(`Generado el ${new Date().toLocaleString('es-CO', { dateStyle: 'long', timeStyle: 'short', timeZone: 'America/Bogota' })}`,
         MARGEN, doc.y, { width: ancho, align: 'center' });
 
@@ -538,12 +570,12 @@ export function buildLoteActasPDF(actas: ActaPdfData[]): Promise<Buffer> {
     doc.moveTo(MARGEN, doc.y).lineTo(doc.page.width - MARGEN, doc.y).strokeColor(LINEA).lineWidth(0.75).stroke();
     doc.y += 12;
 
-    doc.fillColor(GRIS).font('Helvetica-Bold').fontSize(7)
+    doc.fillColor(GRIS).font('Texto-Bold').fontSize(7)
       .text('CONTENIDO', MARGEN, doc.y, { characterSpacing: 1 });
     doc.y += 6;
     actas.forEach((a, i) => {
       if (doc.y > doc.page.height - 70) { doc.addPage(); doc.y = MARGEN; }
-      doc.fillColor(TEXTO).font('Helvetica').fontSize(9)
+      doc.fillColor(TEXTO).font('Texto').fontSize(9)
         .text(`${i + 1}. ${a.nombre_participante ?? '—'}`, MARGEN, doc.y, { width: ancho - 120, continued: false });
       doc.fillColor(GRIS).fontSize(8)
         .text(`${a.nombre_proyecto ?? '—'}`, MARGEN + 14, doc.y, { width: ancho - 130 });
@@ -561,7 +593,7 @@ export function buildLoteActasPDF(actas: ActaPdfData[]): Promise<Buffer> {
     const rango = doc.bufferedPageRange();
     for (let i = 0; i < rango.count; i++) {
       doc.switchToPage(rango.start + i);
-      doc.fontSize(7).fillColor(GRIS).font('Helvetica')
+      doc.fontSize(7).fillColor(GRIS).font('Texto')
         .text(`INALDE Business School · Actas de Entrega de Trabajo de Grado · página ${i + 1} de ${rango.count}`,
           MARGEN, doc.page.height - 28,
           { align: 'center', width: doc.page.width - MARGEN * 2, lineBreak: false, height: 12 });
