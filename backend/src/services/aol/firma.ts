@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../../db/supabase.js';
 import { codigoAolDeEtiqueta } from './cohorte-codigo.js';
+import { corregirTotalEnParrafo, esOnStandard } from './resultado.js';
 
 // =====================================================================
 // AoL §8 — Firma de la calificación (R7). Inserta aol_calificacion + una fila en
@@ -96,14 +97,20 @@ export async function firmarCalificacion(proyectoPlataformaId: string, input: Fi
 
   const traitsIds = [1, 2, 3, 4, 5, 6];
   const total = traitsIds.reduce((s, t) => s + (Number(input.puntajes[String(t)]) || 0), 0);
-  const on_standard = total >= 12; // promedio ≥ 2.0 sobre 6 traits
+  const on_standard = esOnStandard(total); // promedio ≥ 2.0 sobre 6 traits
+  // El párrafo lo redacta la IA con SU total («15/18, on standard») y el
+  // profesor suele ajustar puntajes sin reescribirlo: de 18 firmadas, 11
+  // citaban otro total o el estándar contrario. Ese párrafo va a las evidencias
+  // AACSB, así que se guarda con el total que de verdad se firma. Misma regla
+  // que aplica el pipeline a la sugerencia (resultado.ts).
+  const parrafo = corregirTotalEnParrafo(input.parrafo ?? '', total, on_standard);
 
   // aol_calificacion (upsert por unique proyecto_plataforma_id).
   const { error: eCal } = await supabaseAdmin.from('aol_calificacion').upsert({
     proyecto_plataforma_id: proyectoPlataformaId,
     cohorte_codigo: parseCohorte(etiqueta).codigo,
     analisis_id: input.analisisId,
-    puntajes: input.puntajes, parrafo: input.parrafo,
+    puntajes: input.puntajes, parrafo,
     total, on_standard, autor: input.autor,
     version_cerebro: input.versionCerebro, version_rubrica: input.versionRubrica ?? '1.0',
   }, { onConflict: 'proyecto_plataforma_id' });
