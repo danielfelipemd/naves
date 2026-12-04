@@ -3,7 +3,8 @@ import { codigoAolDeEtiqueta } from './cohorte-codigo.js';
 
 // =====================================================================
 // AoL §8 — Firma de la calificación (R7). Inserta aol_calificacion + una fila en
-// `medicion` por integrante × trait. Como `medicion` referencia las tablas del
+// `medicion` por integrante × trait; volver a firmar reemplaza las anteriores
+// (una medición por estudiante × trait). Como `medicion` referencia las tablas del
 // esquema AoL (estudiante/criterio/cohorte del histórico), al firmar se
 // MATERIALIZA la cohorte/trabajo/integrantes actuales en ese esquema.
 //
@@ -110,8 +111,10 @@ export async function firmarCalificacion(proyectoPlataformaId: string, input: Fi
 
   // medicion: una fila por integrante × trait.
   const filas: any[] = [];
+  const estIds: number[] = [];
   for (const nombre of integrantes) {
     const estId = await materializarEstudiante(cohorteAolId, proyectoAolId, nombre);
+    estIds.push(estId);
     const ajuste = input.ajustesIndividuales?.[norm(nombre)];
     for (const t of traitsIds) {
       const puntajeEquipo = Number(input.puntajes[String(t)]) || 0;
@@ -124,8 +127,21 @@ export async function firmarCalificacion(proyectoPlataformaId: string, input: Fi
       });
     }
   }
-  const { error: eMed } = await supabaseAdmin.from('medicion').insert(filas);
+  // Volver a firmar REEMPLAZA las mediciones de esos estudiantes: antes se
+  // sumaban, y cada firma repetida contaba otra vez a los integrantes en el
+  // dashboard y en los informes (INT 2024-2026: n=37 con 33 estudiantes).
+  // Primero se insertan las nuevas y después se quitan las anteriores, así un
+  // fallo a mitad nunca deja a nadie sin medición; si falla el borrado, la firma
+  // da error y repetirla deja todo en orden. Solo se tocan las que escribió la
+  // plataforma (origen no nulo): el histórico cargado de los Excel no se borra.
+  const { data: nuevas, error: eMed } = await supabaseAdmin.from('medicion').insert(filas).select('id');
   if (eMed) throw new Error('AOL_MEDICION: ' + eMed.message);
+  const primeraNueva = Math.min(...((nuevas ?? []) as { id: number }[]).map((m) => Number(m.id)));
+  if (Number.isFinite(primeraNueva) && estIds.length) {
+    const { error: eDel } = await supabaseAdmin.from('medicion').delete()
+      .in('estudiante_id', estIds).not('origen', 'is', null).lt('id', primeraNueva);
+    if (eDel) throw new Error('AOL_MEDICION_ANTERIOR: ' + eDel.message);
+  }
 
   return { ok: true, total, on_standard };
 }

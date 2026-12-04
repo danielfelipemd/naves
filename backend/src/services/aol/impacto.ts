@@ -20,7 +20,7 @@ export async function generarLecturaImpacto(cohorteId: string): Promise<string> 
   const cerebro = await cargarCerebro();
   const [{ data: acciones }, { data: hist }] = await Promise.all([
     supabaseAdmin.from('accion_mejora').select('anio, descripcion, lo_id, criterio_id, tipo').order('anio', { ascending: false }).limit(20),
-    supabaseAdmin.from('v_resumen').select('cohorte, anio_medicion, criterio, lo, pct_on_standard').order('anio_medicion'),
+    supabaseAdmin.from('v_resumen').select('cohorte, anio_medicion, criterio, lo, pct_on_standard').order('anio_medicion').order('criterio_id'),
   ]);
 
   // Deltas por trait entre las dos cohortes más recientes de la modalidad.

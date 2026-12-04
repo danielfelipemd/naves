@@ -171,12 +171,13 @@ router.get('/calificar/:proyectoId', ...soloAdmin, async (req: AuthenticatedRequ
     .sort((a, b) => (a.posicion ?? 0) - (b.posicion ?? 0))
     .map((m) => m.participantes_lista?.nombre_completo).filter(Boolean);
 
-  const [{ data: analisis }, { data: criterios }, { data: niveles }, { data: modelo }, { data: calif }] = await Promise.all([
+  const [{ data: analisis }, { data: criterios }, { data: niveles }, { data: modelo }, { data: calif }, { data: objetivos }] = await Promise.all([
     supabaseAdmin.from('aol_analisis').select('id, quick_screen, resultado, version_cerebro, creado_en').eq('proyecto_plataforma_id', proyectoId).eq('estado', 'sugerencia').order('creado_en', { ascending: false }).limit(1).maybeSingle(),
     supabaseAdmin.from('criterio').select('id, lo_id, nombre_en, nombre_corto, fuente_ia').order('id'),
     supabaseAdmin.from('rubrica_nivel').select('criterio_id, puntaje, descripcion').order('criterio_id').order('puntaje'),
     supabaseAdmin.from('criterio_modelo_financiero').select('id, dimension, orden, item, detalle').order('dimension').order('orden'),
     supabaseAdmin.from('aol_calificacion').select('puntajes, parrafo, total, on_standard, autor, firmado_en').eq('proyecto_plataforma_id', proyectoId).maybeSingle(),
+    supabaseAdmin.from('learning_objective').select('id, codigo, nombre_es, nombre_en').order('id'),
   ]);
 
   const rubrica = ((criterios ?? []) as any[]).map((c) => ({
@@ -198,6 +199,7 @@ router.get('/calificar/:proyectoId', ...soloAdmin, async (req: AuthenticatedRequ
     integrantes,
     analisis: analisisNorm,
     rubrica,
+    objetivos: objetivos ?? [],
     modelo_financiero: modelo ?? [],
     calificacion: calif ?? null,
   });
@@ -225,9 +227,11 @@ router.get('/dashboard/:cohorteId', ...soloAdmin, async (req: AuthenticatedReque
 
   // Medición AoL: v_resumen (por trait). Actual = la cohorte materializada (puede
   // estar vacía hasta que haya firmas); histórico = todas.
-  const [{ data: actual }, { data: historico }] = await Promise.all([
-    codigoAol ? supabaseAdmin.from('v_resumen').select('*').eq('cohorte', codigoAol).order('lo').order('criterio') : Promise.resolve({ data: [] as any[] }),
-    supabaseAdmin.from('v_resumen').select('*').order('anio_medicion').order('lo').order('criterio'),
+  // Ordenadas por número de trait (1 a 6), no por nombre.
+  const [{ data: actual }, { data: historico }, { data: objetivos }] = await Promise.all([
+    codigoAol ? supabaseAdmin.from('v_resumen').select('*').eq('cohorte', codigoAol).order('criterio_id') : Promise.resolve({ data: [] as any[] }),
+    supabaseAdmin.from('v_resumen').select('*').order('anio_medicion').order('cohorte').order('criterio_id'),
+    supabaseAdmin.from('learning_objective').select('id, codigo, nombre_es, nombre_en').order('id'),
   ]);
 
   // Comparación vs. la última cohorte cerrada de la MISMA modalidad.
@@ -255,6 +259,7 @@ router.get('/dashboard/:cohorteId', ...soloAdmin, async (req: AuthenticatedReque
     actual: actual ?? [],
     comparacion: { cohorte: cohorteComparacion, filas: comparacion },
     historico: hist,
+    objetivos: objetivos ?? [],
     acciones: acciones ?? [],
     conclusiones: conclusiones ?? [],
   });
@@ -313,7 +318,7 @@ router.get('/export/:cohorteId', ...soloAdmin, async (req: AuthenticatedRequest,
   const [{ data: aacsb }, { data: conclusiones }, { data: resumen }] = await Promise.all([
     supabaseAdmin.from('aacsb_tabla').select('*').order('id'),
     supabaseAdmin.from('conclusion_ciclo').select('*').order('anio', { ascending: false }),
-    supabaseAdmin.from('v_resumen').select('*').eq('cohorte', codigoAol).order('lo').order('criterio'),
+    supabaseAdmin.from('v_resumen').select('*').eq('cohorte', codigoAol).order('criterio_id'),
   ]);
   res.json({ cohorte_id: cohorteId, etiqueta, codigo_aol: codigoAol, aacsb: aacsb ?? [], conclusiones: conclusiones ?? [], resumen_actual: resumen ?? [] });
 });

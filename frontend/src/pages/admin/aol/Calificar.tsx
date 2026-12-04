@@ -71,6 +71,7 @@ interface Calificacion {
   autor: string;
   firmado_en: string;
 }
+interface Objetivo { id: number; codigo: string; nombre_es: string | null; nombre_en: string | null; }
 interface Data {
   proyecto_id: string;
   proyecto: string;
@@ -78,6 +79,7 @@ interface Data {
   integrantes: string[];
   analisis: Analisis | null;
   rubrica: Rubrica[];
+  objetivos?: Objetivo[];
   modelo_financiero: ModeloItem[];
   calificacion: Calificacion | null;
 }
@@ -450,11 +452,16 @@ export default function AolCalificar() {
             {[1, 2].map((lo) => {
               const items = data.rubrica.filter((r) => r.lo_id === lo);
               if (items.length === 0) return null;
+              const obj = data.objetivos?.find((o) => o.id === lo);
               return (
                 <div key={lo} className="mb-8 last:mb-0">
-                  <p className="font-primary font-semibold text-xs tracking-wider uppercase text-inalde-blue mb-3">
-                    Learning Objective {lo} (LO{lo})
-                  </p>
+                  <div className="mb-3">
+                    <p className="font-primary font-semibold text-xs tracking-wider uppercase text-inalde-blue">
+                      Learning Objective {lo} (LO{lo})
+                    </p>
+                    {obj?.nombre_es && <p className="font-primary font-semibold text-sm text-inalde-text mt-1">{obj.nombre_es}</p>}
+                    {obj?.nombre_en && <p className="text-xs text-inalde-gray">{obj.nombre_en}</p>}
+                  </div>
                   <div className="grid md:grid-cols-2 gap-5">
                     {items.map((r) => (
                       <RubricaCard

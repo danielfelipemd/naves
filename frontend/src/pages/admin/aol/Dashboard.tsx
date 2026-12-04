@@ -13,7 +13,9 @@ type Lo = 'LO1' | 'LO2';
 interface Fila {
   cohorte: string;
   anio_medicion: number;
-  criterio: string;
+  criterio: string;          // nombre oficial del trait en español
+  criterio_id: number;       // número del trait (1 a 6)
+  criterio_en: string | null; // nombre oficial en inglés
   lo: Lo;
   n: number;
   pct_on_standard: number;
@@ -49,6 +51,7 @@ interface Data {
   actual: Fila[];
   comparacion: { cohorte: string | null; filas: Fila[] };
   historico: Fila[];
+  objetivos?: { id: number; codigo: Lo; nombre_es: string | null; nombre_en: string | null }[];
   acciones: Accion[];
   conclusiones: unknown[];
 }
@@ -71,13 +74,16 @@ function prom(filas: Fila[]): number {
 }
 
 // Barra horizontal de % on standard con la meta 80 % marcada (línea punteada).
-function BarraStandard({ label, pct, n, sub }: { label: string; pct: number; n?: number; sub?: string }) {
+function BarraStandard({ label, labelEn, pct, n, sub }: { label: string; labelEn?: string | null; pct: number; n?: number; sub?: string }) {
   const bajoMeta = pct < META;
   return (
     <div className="mb-3">
-      <div className="flex items-baseline justify-between mb-1">
-        <span className="text-[0.8rem] font-primary font-semibold text-inalde-text">{label}</span>
-        <span className={`text-[0.8rem] font-primary font-bold ${bajoMeta ? 'text-inalde-red' : 'text-inalde-blue'}`}>
+      <div className="flex items-baseline justify-between gap-3 mb-1">
+        <span className="min-w-0">
+          <span className="block text-[0.8rem] font-primary font-semibold text-inalde-text">{label}</span>
+          {labelEn && <span className="block text-[10px] text-inalde-gray">{labelEn}</span>}
+        </span>
+        <span className={`shrink-0 text-[0.8rem] font-primary font-bold ${bajoMeta ? 'text-inalde-red' : 'text-inalde-blue'}`}>
           {pct1(pct)}{typeof n === 'number' && <span className="text-inalde-gray font-normal"> · n={n}</span>}
         </span>
       </div>
@@ -144,6 +150,8 @@ export default function AolDashboard() {
   const [loading, setLoading] = useState(false);
   const [impacto, setImpacto] = useState('');
   const [genImpacto, setGenImpacto] = useState(false);
+  // Cohorte del histórico que se ve trait por trait ('' = la de comparación).
+  const [cohorteDetalle, setCohorteDetalle] = useState('');
 
   async function generarImpacto() {
     if (!cohorte) return;
@@ -163,7 +171,7 @@ export default function AolDashboard() {
   })(); }, []);
 
   useEffect(() => { if (!cohorte) return; (async () => {
-    setLoading(true); setData(null);
+    setLoading(true); setData(null); setCohorteDetalle('');
     try { const r = await api.get(`/aol/dashboard/${cohorte}`); setData(r.data); }
     catch { /* noop */ }
     finally { setLoading(false); }
@@ -182,15 +190,16 @@ export default function AolDashboard() {
     LO2: prom(compFilas.filter((f) => f.lo === 'LO2')),
   }), [compFilas]);
 
-  // Comparación por trait (empareja por criterio).
+  // Comparación por trait (empareja por número de trait).
   const deltas = useMemo(() => {
-    const mapComp = new Map(compFilas.map((f) => [f.criterio, f.pct_on_standard]));
+    const mapComp = new Map(compFilas.map((f) => [f.criterio_id, f.pct_on_standard]));
     return actual.map((f) => ({
+      criterio_id: f.criterio_id,
       criterio: f.criterio,
       lo: f.lo,
       pct: f.pct_on_standard,
-      base: mapComp.has(f.criterio) ? mapComp.get(f.criterio)! : null,
-      delta: mapComp.has(f.criterio) ? f.pct_on_standard - mapComp.get(f.criterio)! : null,
+      base: mapComp.has(f.criterio_id) ? mapComp.get(f.criterio_id)! : null,
+      delta: mapComp.has(f.criterio_id) ? f.pct_on_standard - mapComp.get(f.criterio_id)! : null,
     }));
   }, [actual, compFilas]);
 
@@ -212,13 +221,26 @@ export default function AolDashboard() {
 
   // FS vs INT: promedio por trait y modalidad (modalidad inferida del prefijo del cohorte).
   const fsVsInt = useMemo(() => {
-    const traits = [...new Set(historico.map((f) => f.criterio))];
-    return traits.map((criterio) => {
-      const dfs = historico.filter((f) => f.criterio === criterio && inferMod(f.cohorte) === 'FS');
-      const dint = historico.filter((f) => f.criterio === criterio && inferMod(f.cohorte) === 'INT');
-      return { criterio, fs: dfs.length ? prom(dfs) : null, int: dint.length ? prom(dint) : null };
+    const traits = [...new Set(historico.map((f) => f.criterio_id))].sort((a, b) => a - b);
+    return traits.map((id) => {
+      const delTrait = historico.filter((f) => f.criterio_id === id);
+      const dfs = delTrait.filter((f) => inferMod(f.cohorte) === 'FS');
+      const dint = delTrait.filter((f) => inferMod(f.cohorte) === 'INT');
+      return {
+        criterio_id: id, criterio: delTrait[0]?.criterio ?? '', criterio_en: delTrait[0]?.criterio_en ?? null,
+        fs: dfs.length ? prom(dfs) : null, int: dint.length ? prom(dint) : null,
+      };
     });
   }, [historico]);
+
+  // Detalle trait por trait de una cohorte del histórico (por defecto, la de comparación).
+  const cohortesHistorico = useMemo(() => {
+    const anioDe = (c: string) => Number((c.match(/(\d{4})\s*-\s*(\d{4})/) ?? [])[2] ?? 0);
+    return [...new Set(historico.map((f) => f.cohorte))].sort((a, b) => anioDe(b) - anioDe(a) || a.localeCompare(b));
+  }, [historico]);
+  const cohorteVista = cohorteDetalle || data?.comparacion.cohorte || cohortesHistorico[0] || '';
+  const filasDetalle = historico.filter((f) => f.cohorte === cohorteVista).sort((a, b) => a.criterio_id - b.criterio_id);
+  const nombreLo = (lo: Lo) => data?.objetivos?.find((o) => o.codigo === lo)?.nombre_es ?? null;
 
   // ---- Acciones del período anterior ----
   const accionesTrait = (data?.acciones ?? []).filter((a) => a.tipo === 'trait');
@@ -303,7 +325,7 @@ export default function AolDashboard() {
               ) : (
                 <>
                   {actual.map((f) => (
-                    <BarraStandard key={f.criterio} label={`${f.criterio}`} pct={f.pct_on_standard} n={f.n}
+                    <BarraStandard key={f.criterio_id} label={`${f.criterio_id}. ${f.criterio}`} labelEn={f.criterio_en} pct={f.pct_on_standard} n={f.n}
                       sub={`${f.lo} · excede ${f.excede} · cumple ${f.cumple} · no cumple ${f.no_cumple}`} />
                   ))}
 
@@ -318,10 +340,10 @@ export default function AolDashboard() {
                       <>
                         <ul className="space-y-1.5">
                           {deltas.map((d) => (
-                            <li key={d.criterio} className="flex items-center justify-between text-[0.8rem]">
+                            <li key={d.criterio_id} className="flex items-center justify-between gap-3 text-[0.8rem]">
                               <span className="text-inalde-gray">
                                 <span className="text-[9px] uppercase tracking-wider font-semibold text-inalde-blue mr-1">{d.lo}</span>
-                                {d.criterio}
+                                {d.criterio_id}. {d.criterio}
                               </span>
                               {d.delta === null ? (
                                 <span className="text-inalde-gray">—</span>
@@ -360,8 +382,27 @@ export default function AolDashboard() {
               <h2 className="font-primary font-bold text-lg text-inalde-text mb-1">Histórico</h2>
               <p className="text-[11px] text-inalde-gray mb-4">Evolución del % on standard promedio por año · meta {META} %</p>
 
-              <MiniSerie titulo="LO1 — % on standard por año" puntos={serieLo.LO1} />
-              <MiniSerie titulo="LO2 — % on standard por año" puntos={serieLo.LO2} />
+              <MiniSerie titulo={`LO1${nombreLo('LO1') ? ` · ${nombreLo('LO1')}` : ''} — % on standard por año`} puntos={serieLo.LO1} />
+              <MiniSerie titulo={`LO2${nombreLo('LO2') ? ` · ${nombreLo('LO2')}` : ''} — % on standard por año`} puntos={serieLo.LO2} />
+
+              {/* Detalle por cohorte: cada trait con su distribución */}
+              {cohortesHistorico.length > 0 && (
+                <div className="mt-6 pt-4 border-t border-inalde-gray-light">
+                  <div className="flex flex-wrap items-end justify-between gap-2 mb-3">
+                    <p className="text-[0.8rem] font-primary font-semibold text-inalde-text">Detalle por cohorte</p>
+                    <label className="flex items-center gap-2 text-[11px] text-inalde-gray">
+                      <span className="sr-only">Cohorte del histórico</span>
+                      <select value={cohorteVista} onChange={(e) => setCohorteDetalle(e.target.value)} className="input-inalde py-1 text-[0.8rem]">
+                        {cohortesHistorico.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  {filasDetalle.map((f) => (
+                    <BarraStandard key={f.criterio_id} label={`${f.criterio_id}. ${f.criterio}`} labelEn={f.criterio_en} pct={f.pct_on_standard} n={f.n}
+                      sub={`${f.lo} · excede ${f.excede} · cumple ${f.cumple} · no cumple ${f.no_cumple}`} />
+                  ))}
+                </div>
+              )}
 
               {/* FS vs INT */}
               <div className="mt-6 pt-4 border-t border-inalde-gray-light">
@@ -375,8 +416,9 @@ export default function AolDashboard() {
                 ) : (
                   <div className="space-y-3">
                     {fsVsInt.map((t) => (
-                      <div key={t.criterio}>
-                        <p className="text-[0.8rem] font-primary font-semibold text-inalde-text mb-1">{t.criterio}</p>
+                      <div key={t.criterio_id}>
+                        <p className="text-[0.8rem] font-primary font-semibold text-inalde-text">{t.criterio_id}. {t.criterio}</p>
+                        {t.criterio_en && <p className="text-[10px] text-inalde-gray mb-1">{t.criterio_en}</p>}
                         {(['fs', 'int'] as const).map((m) => {
                           const val = t[m];
                           return (

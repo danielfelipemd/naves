@@ -48,6 +48,12 @@ function anioFinDe(codigo: string): number {
 }
 
 const TARGET = 80; // % on standard objetivo por trait (institucional).
+// Nombres oficiales de los LO en inglés (rúbrica AoL, 04/12/2026). Mandan los de
+// learning_objective; estos solo cubren una base sin el nombre.
+const LO_EN_OFICIAL: Record<string, string> = {
+  LO1: 'Be able to discover new business opportunities or generate long-term sustainability for existing businesses.',
+  LO2: 'Be able to document in a business plan the opportunities identified and the mechanisms to develop them.',
+};
 
 // Promedio de pct_on_standard de un conjunto de filas de v_resumen.
 function promedio(filas: any[]): number | null {
@@ -71,8 +77,8 @@ export async function generarReporteWord(cohorteId: string, campos: CamposEditab
     { data: resumenActual }, { data: historico }, { data: criterios }, { data: los },
     { data: acciones }, { data: aacsb }, { data: califs },
   ] = await Promise.all([
-    supabaseAdmin.from('v_resumen').select('*').eq('cohorte', codigoAol).order('lo').order('criterio'),
-    supabaseAdmin.from('v_resumen').select('*').order('anio_medicion').order('lo').order('criterio'),
+    supabaseAdmin.from('v_resumen').select('*').eq('cohorte', codigoAol).order('criterio_id'),
+    supabaseAdmin.from('v_resumen').select('*').order('anio_medicion').order('cohorte').order('criterio_id'),
     supabaseAdmin.from('criterio').select('id, lo_id, orden, nombre_en, nombre_corto').order('id'),
     supabaseAdmin.from('learning_objective').select('id, codigo, nombre_en').order('id'),
     supabaseAdmin.from('accion_mejora').select('*').order('anio', { ascending: false }),
@@ -89,8 +95,10 @@ export async function generarReporteWord(cohorteId: string, campos: CamposEditab
   // Mapas de traits: nombre_corto (el que trae v_resumen) → nombre_en (inglés).
   const nombreEnPorCorto = new Map(critList.map((c) => [c.nombre_corto, c.nombre_en ?? c.nombre_corto]));
   const enDe = (criterioCorto: string) => nombreEnPorCorto.get(criterioCorto) ?? criterioCorto;
-  const nombreEnLo: Record<string, string> = {};
-  for (const lo of loList) nombreEnLo[lo.codigo] = lo.nombre_en ?? lo.codigo;
+  const nombreEnLo: Record<string, string> = { ...LO_EN_OFICIAL };
+  for (const lo of loList) if (lo.nombre_en) nombreEnLo[lo.codigo] = lo.nombre_en;
+  // En una lista dentro de una frase, sin el punto final con que termina el nombre oficial.
+  const sinPunto = (t: string) => t.replace(/\.\s*$/, '');
 
   // Versión de cerebro/rúbrica: de una calificación firmada, o 'v1.0' (R8).
   const versionCerebro = califList[0]?.version_cerebro ?? 'v1.0';
@@ -218,8 +226,8 @@ export async function generarReporteWord(cohorteId: string, campos: CamposEditab
   kids.push(tabla(
     ['Dimensión', `Cohorte previa${cohortePrevia ? ` (${cohortePrevia})` : ''}`, 'Actual', 'Variación pp'],
     [
-      [`LO1 — ${nombreEnLo['LO1'] ?? 'Discover new business opportunities'}`, pct1(lo1Previa), pct1(lo1Actual), ppDelta(lo1Actual, lo1Previa)],
-      [`LO2 — ${nombreEnLo['LO2'] ?? 'Document a business plan'}`, pct1(lo2Previa), pct1(lo2Actual), ppDelta(lo2Actual, lo2Previa)],
+      [`LO1 — ${nombreEnLo['LO1']}`, pct1(lo1Previa), pct1(lo1Actual), ppDelta(lo1Actual, lo1Previa)],
+      [`LO2 — ${nombreEnLo['LO2']}`, pct1(lo2Previa), pct1(lo2Actual), ppDelta(lo2Actual, lo2Previa)],
       ['Competency Goal (Entrepreneurship)', pct1(goalPrevia), pct1(goalActual), ppDelta(goalActual, goalPrevia)],
     ],
     [false, false, true],
@@ -245,8 +253,8 @@ export async function generarReporteWord(cohorteId: string, campos: CamposEditab
     }
     kids.push(tabla(['Trait', '% on standard', 'Excede', 'Cumple', 'No cumple', 'Δ vs previa', '¿Bajo target 80%?'], rows, marcados));
   };
-  bloqueLo('LO1', nombreEnLo['LO1'] ?? 'Be able to discover new business opportunities');
-  bloqueLo('LO2', nombreEnLo['LO2'] ?? 'Be able to document a business plan');
+  bloqueLo('LO1', nombreEnLo['LO1']);
+  bloqueLo('LO2', nombreEnLo['LO2']);
 
   // --- 6. Closing the loop [AUTO + EDITABLE] ------------------------
   kids.push(H('5. Closing the loop — impacto de las acciones del período anterior'));
@@ -294,7 +302,7 @@ export async function generarReporteWord(cohorteId: string, campos: CamposEditab
 
   // --- 8. Anexo A — Tabla 5-1 AACSB [AUTO] --------------------------
   kids.push(H('7. Anexo A — Tabla 5-1 AACSB (medidas directas)'));
-  const traitsBajoTarget = (lo: 'LO1' | 'LO2') => filas.filter((r) => r.lo === lo && Number(r.pct_on_standard) < TARGET).map((r) => enDe(r.criterio));
+  const traitsBajoTarget = (lo: 'LO1' | 'LO2') => filas.filter((r) => r.lo === lo && Number(r.pct_on_standard) < TARGET).map((r) => sinPunto(enDe(r.criterio)));
   const intervencionLo = (lo: 'LO1' | 'LO2') => {
     const loId = loList.find((l) => l.codigo === lo)?.id;
     const descs = accionesList.filter((a) => a.lo_id === loId).map((a) => a.descripcion).filter(Boolean);
@@ -307,7 +315,7 @@ export async function generarReporteWord(cohorteId: string, campos: CamposEditab
       [
         ['Measure type', 'Direct'],
         ['Competency goal', 'Entrepreneurship'],
-        ['Learning objective', `${lo} — ${nombreEnLo[lo] ?? (lo === 'LO1' ? 'Be able to discover new business opportunities' : 'Be able to document a business plan')}`],
+        ['Learning objective', `${lo} — ${nombreEnLo[lo]}`],
         ['Form / How assessed', 'Rúbrica AoL de 6 traits (escala 1-3) sobre el Business Plan de grado y la presentación final'],
         ['Target', '80% of learners on standard (score ≥ 2) per trait'],
         ['Where assessed', 'Trabajo de grado NAVES (Business Plan) + presentación final del programa'],
@@ -339,8 +347,8 @@ export async function generarReporteWord(cohorteId: string, campos: CamposEditab
   kids.push(H('8. Anexo B — Nota metodológica'));
   kids.push(P(
     'La medición NAVES es una direct measure del desempeño individual del learner sobre el trabajo de grado ' +
-    '(Business Plan). La rúbrica tiene 6 traits agrupados en 2 learning objectives (LO1 — discover new business ' +
-    'opportunities; LO2 — document a business plan), en escala 1-3, donde on standard = puntaje ≥ 2 y el target ' +
+    `(Business Plan). La rúbrica tiene 6 traits agrupados en 2 learning objectives (LO1 — ${sinPunto(nombreEnLo['LO1'])}; ` +
+    `LO2 — ${sinPunto(nombreEnLo['LO2'])}), en escala 1-3, donde on standard = puntaje ≥ 2 y el target ` +
     'institucional es 80% de learners on standard por trait.'));
   kids.push(P(
     'Regla de evidencia (R1): todo puntaje se ancla a una cita textual localizable en el Business Plan o en el ' +
@@ -382,7 +390,7 @@ export async function generarReporteExcel(cohorteId: string): Promise<{ buffer: 
   const aolCohorteId = (aolCoh as any)?.id ?? null;
 
   const [{ data: resumen }, { data: criterios }, { data: los }] = await Promise.all([
-    supabaseAdmin.from('v_resumen').select('*').eq('cohorte', codigoAol).order('lo').order('criterio'),
+    supabaseAdmin.from('v_resumen').select('*').eq('cohorte', codigoAol).order('criterio_id'),
     supabaseAdmin.from('criterio').select('id, lo_id, nombre_en, nombre_corto').order('id'),
     supabaseAdmin.from('learning_objective').select('id, codigo').order('id'),
   ]);
@@ -450,16 +458,20 @@ export async function generarReporteExcel(cohorteId: string): Promise<{ buffer: 
       estudiante: est?.nombre_completo ?? '',
       proyecto: est?.proyecto_id != null ? (proyectoById.get(est.proyecto_id) ?? '') : '',
       lo: crit ? (loCodeById.get(crit.lo_id) ?? '') : '',
+      trait_id: Number(m.criterio_id),
+      trait_es: crit?.nombre_corto ?? '',
       trait: crit ? (crit.nombre_en ?? crit.nombre_corto ?? '') : '',
       puntaje: m.puntaje != null ? Number(m.puntaje) : null,
       on_standard: m.puntaje != null ? (Number(m.puntaje) >= 2 ? 'Sí' : 'No') : '',
     };
-  }).sort((a, b) => a.estudiante.localeCompare(b.estudiante) || a.trait.localeCompare(b.trait));
+  }).sort((a, b) => a.estudiante.localeCompare(b.estudiante) || a.trait_id - b.trait_id);
   hoja('Mediciones', [
     { header: 'Estudiante', key: 'estudiante', width: 32 },
     { header: 'Proyecto', key: 'proyecto', width: 40 },
     { header: 'LO', key: 'lo', width: 8 },
-    { header: 'Trait', key: 'trait', width: 34 },
+    { header: 'Trait #', key: 'trait_id', width: 8 },
+    { header: 'Trait', key: 'trait_es', width: 40 },
+    { header: 'Trait (EN)', key: 'trait', width: 60 },
     { header: 'Puntaje', key: 'puntaje', width: 10 },
     { header: 'On standard', key: 'on_standard', width: 12 },
   ], filasMediciones);
@@ -479,14 +491,16 @@ export async function generarReporteExcel(cohorteId: string): Promise<{ buffer: 
   hoja('Resumen', [
     { header: 'Cohorte', key: 'cohorte', width: 16 },
     { header: 'LO', key: 'lo', width: 8 },
-    { header: 'Trait', key: 'criterio', width: 30 },
+    { header: 'Trait #', key: 'criterio_id', width: 8 },
+    { header: 'Trait', key: 'criterio', width: 40 },
+    { header: 'Trait (EN)', key: 'criterio_en', width: 60 },
     { header: 'n', key: 'n', width: 8 },
     { header: '% on standard', key: 'pct_on_standard', width: 14 },
     { header: 'Excede', key: 'excede', width: 10 },
     { header: 'Cumple', key: 'cumple', width: 10 },
     { header: 'No cumple', key: 'no_cumple', width: 12 },
   ], ((resumen ?? []) as any[]).map((r) => ({
-    cohorte: r.cohorte, lo: r.lo, criterio: r.criterio, n: r.n,
+    cohorte: r.cohorte, lo: r.lo, criterio_id: r.criterio_id, criterio: r.criterio, criterio_en: r.criterio_en, n: r.n,
     pct_on_standard: Number(r.pct_on_standard), excede: r.excede, cumple: r.cumple, no_cumple: r.no_cumple,
   })));
 
