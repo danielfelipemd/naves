@@ -123,6 +123,17 @@ async function turnoDeEnvio(): Promise<void> {
   ultimoEnvio = Date.now();
 }
 
+/**
+ * Pone un envío cualquiera en la MISMA fila de correos, espaciado igual que las
+ * copias. Para lo que sale solo, sin que nadie esté esperando en pantalla:
+ * avisos y recordatorios de firma al participante.
+ */
+export function enFilaDeCorreo<T>(fn: () => Promise<T>): Promise<T> {
+  const p = fila.then(async () => { await turnoDeEnvio(); return fn(); });
+  fila = p.catch(() => undefined);
+  return p;
+}
+
 export function enviarCopiaActaFirmada(
   actaId: number | string,
   enviar: Enviar = sendEmail,

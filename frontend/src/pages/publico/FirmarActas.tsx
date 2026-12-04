@@ -46,6 +46,11 @@ function fmtFecha(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('es-CO', { day: '2-digit', month: 'long', year: 'numeric' });
 }
 
+const esCelular = (): boolean => {
+  try { return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768; }
+  catch { return false; }
+};
+
 export default function FirmarActas() {
   const { token = '' } = useParams();
   const [data, setData] = useState<Data | null>(null);
@@ -80,7 +85,7 @@ export default function FirmarActas() {
       const code = e?.response?.data?.error;
       setErrorCarga(
         code === 'YA_FIRMADO' ? 'Estas actas ya fueron firmadas con este enlace. No hace falta que hagas nada más.'
-        : code === 'ENLACE_VENCIDO' ? 'Este enlace venció. Solicita uno nuevo a la asistente del programa.'
+        : code === 'ENLACE_VENCIDO' ? 'Este enlace venció. Si eres participante, entra a NAVES con tu usuario y firma tu acta en «Mi acta». Si eres profesor, director o jurado, solicita uno nuevo a la asistente del programa.'
         : code === 'ENLACE_REVOCADO' ? 'Este enlace fue anulado. Solicita uno nuevo a la asistente del programa.'
         : code === 'ENLACE_BLOQUEADO' ? 'El enlace se bloqueó por varios intentos fallidos. Contacta a la asistente del programa.'
         : 'Este enlace no es válido. Verifica que lo copiaste completo.',
@@ -206,7 +211,15 @@ export default function FirmarActas() {
     return <Marco><p className="text-inalde-gray text-sm">Cargando tus actas…</p></Marco>;
   }
   if (errorCarga) {
-    return <Marco><div className="rounded border-l-4 border-inalde-red bg-red-50 px-4 py-3 text-sm">{errorCarga}</div></Marco>;
+    return (
+      <Marco>
+        <div className="rounded border-l-4 border-inalde-red bg-red-50 px-4 py-3 text-sm">{errorCarga}</div>
+        {/* El participante siempre puede firmar desde su sesión, aunque el enlace ya no sirva. */}
+        {errorCarga.includes('«Mi acta»') && (
+          <a href="/mi-acta" className="btn-inalde-primary inline-block mt-4">Entrar a NAVES →</a>
+        )}
+      </Marco>
+    );
   }
   if (exito !== null) {
     return (
@@ -240,7 +253,17 @@ export default function FirmarActas() {
           se firma debe poder leerse, no solo contarse en una lista. */}
       <div className="grid lg:grid-cols-[1fr_300px] gap-5 mb-6">
         <div className="border border-inalde-gray-light rounded overflow-hidden bg-inalde-gray-bg">
-          {abierta ? (
+          {abierta && esCelular() ? (
+            // En el celular el PDF no se ve dentro de la página: se abre aparte,
+            // con el visor del teléfono, y la firma queda a la vista aquí abajo.
+            <div className="p-5 text-center">
+              <a className="btn-inalde-secondary inline-block" target="_blank" rel="noopener noreferrer"
+                href={`/api/actas/firmar/${encodeURIComponent(token)}/acta/${abierta}/pdf`}>
+                📄 Abrir el acta para revisarla
+              </a>
+              <p className="text-xs text-inalde-gray mt-3">Se abre en otra pestaña. Luego vuelve aquí y firma abajo.</p>
+            </div>
+          ) : abierta ? (
             <object
               data={`/api/actas/firmar/${encodeURIComponent(token)}/acta/${abierta}/pdf#toolbar=1&view=FitH`}
               type="application/pdf"

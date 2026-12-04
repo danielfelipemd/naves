@@ -34,6 +34,11 @@ interface Acta {
   firmas: FirmaResumen[];
   faltan: string[];
   enviada_en?: string | null;
+  // Seguimiento del correo de firma al participante (sql/67).
+  part_correo_en?: string | null;
+  part_correo_estado?: string | null;
+  part_recordatorios?: number | null;
+  part_abierto_en?: string | null;
   proyecto_id?: string;
   equipo_id?: string;
 }
@@ -73,6 +78,21 @@ function firmaParticipante(a: Acta): { estado: EstadoPart; texto: string; cuando
   if (a.enviada_en || !['generada', 'faltan_datos'].includes(a.estado)) return { estado: 'enviada', texto: 'Firma habilitada, sin firmar', cuando: null };
   return { estado: 'no_enviada', texto: 'Firma sin habilitar', cuando: null };
 }
+/**
+ * En qué va el correo de firma del participante: si le llegó, si lo abrió y
+ * cuántos recordatorios lleva. Para que INALDE sepa a quién llamar.
+ */
+function correoParticipante(a: Acta): { texto: string; tono: 'ok' | 'alerta' | 'neutro' } | null {
+  if (firmaParticipante(a).estado === 'firmo') return null;
+  if (['generada', 'faltan_datos', 'anulada', 'archivada'].includes(a.estado)) return null;
+  const rec = a.part_recordatorios ? ` · ${a.part_recordatorios} recordatorio${a.part_recordatorios === 1 ? '' : 's'}` : '';
+  if (a.part_abierto_en) return { texto: `👀 Abrió su acta ${fechaCorta(a.part_abierto_en)}${rec}`, tono: 'ok' };
+  if (a.part_correo_estado === 'enviado' && a.part_correo_en) return { texto: `✉️ Correo ${fechaCorta(a.part_correo_en)}, sin abrir${rec}`, tono: 'neutro' };
+  if (a.part_correo_estado === 'sin_correo') return { texto: '⚠️ Sin correo registrado', tono: 'alerta' };
+  if (a.part_correo_estado) return { texto: '⚠️ El correo falló', tono: 'alerta' };
+  return { texto: '✉️ Aún sin correo', tono: 'alerta' };
+}
+
 const fechaCorta = (iso: string) => new Date(iso).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 
 // Nombre legible del rol en «Avance por firmante» (antes salía «DIRECTOR_MBA»).
@@ -366,11 +386,13 @@ export default function ActasPanel() {
     if (n === 0) { setErr(''); setOkMsg('No hay actas en estado «Generada» para habilitar.'); return; }
     if (!(await confirmar({
       titulo: 'Habilitar firma',
-      mensaje: `Se habilitará la firma de las ${n} acta${n === 1 ? '' : 's'} en estado «Generada» de esta cohorte. `
-        + 'No se envía ningún correo: los correos salen con los botones «✉️ Enviar correo…». ¿Continuar?',
+      mensaje: `Se habilitará la firma de las ${n} acta${n === 1 ? '' : 's'} en estado «Generada» de esta cohorte, `
+        + `y a cada participante le llegará un correo con su enlace para firmar (${n} correo${n === 1 ? '' : 's'}, uno cada 10 segundos). `
+        + 'Al tribunal no se le escribe: eso sigue con los botones «✉️ Enviar correo…». '
+        + 'Si un participante no firma, recibe un recordatorio a los 3 días (máximo 2). ¿Continuar?',
       aceptar: `Habilitar ${n} acta${n === 1 ? '' : 's'}`,
     }))) return;
-    await correr('enviar', () => api.post(`/actas/${cohorte}/enviar`).then(() => {}), `${n} acta${n === 1 ? '' : 's'} con firma habilitada. No se envió ningún correo.`);
+    await correr('enviar', () => api.post(`/actas/${cohorte}/enviar`).then(() => {}), `${n} acta${n === 1 ? '' : 's'} con firma habilitada. Los correos a los participantes están saliendo uno por uno; en la columna «Firma participante» verás a quién le llegó.`);
   };
   const archivar = async () => {
     const n = (data?.actas ?? []).filter((a) => a.estado === 'completa').length;
@@ -484,7 +506,7 @@ export default function ActasPanel() {
             </p>
             <div className="flex flex-wrap gap-3">
               <button type="button" className="btn-inalde-secondary" onClick={enviar} disabled={!!accion}>
-                {accion === 'enviar' ? 'Habilitando…' : 'Habilitar firma'}
+                {accion === 'enviar' ? 'Habilitando…' : 'Habilitar firma y avisar a participantes'}
               </button>
               <button type="button" className="btn-inalde-primary" onClick={() => { void enviarEnlaces(['participante']); }} disabled={enviandoEnlaces || !!accion}>
                 {enviandoEnlaces ? 'Enviando…' : '✉️ Enviar correo a participantes'}
@@ -567,7 +589,7 @@ export default function ActasPanel() {
                       <ThOrden orden={orden} campo="modalidad" variante="oscuro">Modalidad</ThOrden>
                       <ThOrden orden={orden} campo="proyecto" variante="oscuro">Proyecto</ThOrden>
                       <ThOrden orden={orden} campo="estado" variante="oscuro">Estado</ThOrden>
-                      <ThOrden orden={orden} campo="participante_firma" variante="oscuro">Firma participante</ThOrden>
+                      <ThOrden orden={orden} campo="participante_firma" variante="oscuro">Participante: firma y correo</ThOrden>
                       <ThOrden orden={orden} campo="firmas" variante="oscuro">Firmas</ThOrden>
                       <th className="px-3 py-2.5" />
                     </tr>
@@ -604,7 +626,18 @@ export default function ActasPanel() {
                               if (fp.estado === 'firmo') return (
                                 <span className="text-green-700 font-semibold">✓ Firmó{fp.cuando && <span className="block font-normal text-[0.7rem] text-inalde-gray tabular-nums">{fechaCorta(fp.cuando)}</span>}</span>
                               );
-                              return <span className={fp.estado === 'enviada' ? 'text-inalde-text' : 'text-inalde-gray'}>{fp.texto}</span>;
+                              const c = correoParticipante(a);
+                              return (
+                                <>
+                                  <span className={fp.estado === 'enviada' ? 'text-inalde-text' : 'text-inalde-gray'}>{fp.texto}</span>
+                                  {c && (
+                                    <span className={`block text-[0.7rem] mt-0.5 ${c.tono === 'alerta' ? 'text-amber-700' : c.tono === 'ok' ? 'text-green-700' : 'text-inalde-gray'}`}
+                                      title={a.part_correo_estado && !['enviado', 'sin_correo'].includes(a.part_correo_estado) ? a.part_correo_estado : undefined}>
+                                      {c.texto}
+                                    </span>
+                                  )}
+                                </>
+                              );
                             })()}
                           </td>
                           <td className="px-3 py-3 text-sm text-inalde-text tabular-nums">{firmadas}/{a.firmas.length}</td>

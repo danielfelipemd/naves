@@ -41,6 +41,14 @@ const ROL_LEGIBLE: Record<string, string> = {
   director_mba: 'Director de Cohorte',
 };
 
+// En el celular el navegador no muestra el PDF dentro de la página (el
+// recuadro salía vacío y el botón de firma quedaba muy abajo): ahí «Ver mi
+// acta» lo abre en una pestaña aparte, con el visor del teléfono.
+const esCelular = (): boolean => {
+  try { return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768; }
+  catch { return false; }
+};
+
 function fmtFecha(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -90,12 +98,18 @@ export default function MiActa() {
       return;
     }
     setAbriendoPdf(true); setError('');
+    // La pestaña se abre YA, en el clic: si se abre después de descargar, el
+    // navegador del celular la bloquea como ventana emergente.
+    const pestaña = esCelular() ? window.open('', '_blank') : null;
     try {
       // timeout: 0 — generar el PDF puede pasar del tope global de 15 s.
       const r = await api.get('/actas/mi-acta/pdf', { responseType: 'blob', timeout: 0 });
-      setPdfUrl(URL.createObjectURL(r.data as Blob));
+      const url = URL.createObjectURL(r.data as Blob);
+      if (pestaña) pestaña.location.href = url;
+      setPdfUrl(url);
       setLeyo(true);
     } catch (e) {
+      pestaña?.close();
       setError('No pudimos abrir tu acta. Inténtalo de nuevo.');
     } finally { setAbriendoPdf(false); }
   }
@@ -186,6 +200,7 @@ export default function MiActa() {
       await api.post('/actas/mi-acta/firmar', { imagen: img });
       setExito(true);
       await cargar();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e: any) {
       const code = e?.response?.data?.error;
       setError(
@@ -265,6 +280,13 @@ export default function MiActa() {
         </div>
       )}
 
+      {data.puede_firmar && !exito && (
+        <div className="rounded border-l-4 border-inalde-red bg-inalde-red/5 px-4 py-3 text-sm mb-6">
+          <strong>Tu acta está lista para firmar.</strong> Son dos pasos: <strong>1)</strong> ábrela y revísala,{' '}
+          <strong>2)</strong> firma en el recuadro de abajo.
+        </div>
+      )}
+
       {/* Datos del acta */}
       <div className="card-inalde p-5 mb-6">
         <div className="grid sm:grid-cols-3 gap-4 text-sm">
@@ -292,7 +314,14 @@ export default function MiActa() {
         <button type="button" className="btn-inalde-secondary" onClick={() => { void verMiActa(); }} disabled={abriendoPdf}>
           {abriendoPdf ? 'Abriendo…' : pdfUrl ? 'Ocultar el acta' : '📄 Ver mi acta'}
         </button>
-        {pdfUrl && (
+        {pdfUrl && esCelular() && (
+          <p className="mt-3 text-sm text-inalde-gray">
+            Tu acta se abrió en otra pestaña. Si no la ves,{' '}
+            <a className="text-inalde-red font-semibold underline" href={pdfUrl} target="_blank" rel="noopener noreferrer">ábrela aquí</a>.
+            Después vuelve a esta pestaña para firmar.
+          </p>
+        )}
+        {pdfUrl && !esCelular() && (
           <div className="mt-4">
             <object data={`${pdfUrl}#toolbar=1&view=FitH`} type="application/pdf"
               className="w-full h-[70vh] border border-inalde-gray-light rounded" aria-label="Mi acta">
@@ -310,8 +339,8 @@ export default function MiActa() {
 
       {/* Firmar */}
       {data.puede_firmar && !exito && (
-        <div className="card-inalde p-5 mb-6">
-          <h2 className="font-primary font-bold text-sm uppercase tracking-widest text-inalde-red mb-3">2 · Firma</h2>
+        <div id="firmar" className="card-inalde p-5 mb-6 border-2 border-inalde-red/40">
+          <h2 className="font-primary font-bold text-sm uppercase tracking-widest text-inalde-red mb-3">2 · Firma aquí</h2>
 
           {!leyo && (
             <div className="rounded border-l-4 border-inalde-gold bg-amber-50 px-4 py-3 text-sm mb-4">
@@ -369,8 +398,8 @@ export default function MiActa() {
             Ley 527 de 1999 y el Decreto 2364 de 2012.
           </p>
 
-          <button type="button" className="btn-inalde-primary mt-4" onClick={() => { void firmar(); }} disabled={enviando}>
-            {enviando ? 'Firmando…' : 'Firmar mi acta'}
+          <button type="button" className="btn-inalde-primary mt-4 w-full sm:w-auto text-base py-4 px-8" onClick={() => { void firmar(); }} disabled={enviando}>
+            {enviando ? 'Firmando…' : '✍️ Firmar mi acta'}
           </button>
         </div>
       )}

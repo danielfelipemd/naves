@@ -13,7 +13,7 @@ import { decryptPII } from '../auth/crypto.js';
 import { config } from '../config.js';
 import { esCalificacion } from '../services/actas/calificacion.js';
 import { nombreCanonico } from '../lib/nombresRegistrados.js';
-import { enviarCopiaActaFirmada, leerCopias, guardarCopias, normalizarCopias } from '../services/actas/copia-firmadas.js';
+import { enviarCopiaActaFirmada, enFilaDeCorreo, leerCopias, guardarCopias, normalizarCopias } from '../services/actas/copia-firmadas.js';
 
 // =====================================================================
 // Actas de Entrega de Trabajo de Grado.
@@ -78,7 +78,11 @@ function plantillaFirma(nombre: string, cuantas: number, url: string): string {
  * Se le escribe en cuanto termina su presentación, sin que tenga que entrar al
  * sistema a buscarla.
  */
-function plantillaParticipante(nombre: string, url: string): string {
+/** El enlace del participante dura más que el del tribunal: lo abre una sola vez y a su ritmo. */
+const DIAS_ENLACE_PARTICIPANTE = 30;
+const DIAS_ENLACE_TRIBUNAL = 7;
+
+function plantillaParticipante(nombre: string, url: string, recordatorio = false): string {
   return `
   <div style="font-family:Helvetica,Arial,sans-serif;color:#1a1a1a;max-width:560px;margin:0 auto">
     <div style="border-bottom:3px solid #e30613;padding-bottom:12px;margin-bottom:24px">
@@ -87,8 +91,10 @@ function plantillaParticipante(nombre: string, url: string): string {
     </div>
     <p style="font-size:15px">Hola <strong>${nombre}</strong>,</p>
     <p style="font-size:14px;line-height:1.6">
-      Tu acta de entrega de trabajo de grado ya está lista. Ábrela, revísala y fírmala:
-      es el primer paso para que la firmen el tribunal y el Director de Cohorte.
+      ${recordatorio
+        ? 'Te recordamos que tu acta de entrega de trabajo de grado <strong>sigue pendiente de tu firma</strong>. Firmarla toma menos de un minuto:'
+        : 'Tu acta de entrega de trabajo de grado ya está lista. Ábrela, revísala y fírmala:'}
+      es el paso que falta para que la firmen el tribunal y el Director de Cohorte.
     </p>
     <p style="text-align:center;margin:32px 0">
       <a href="${url}" style="background:#e30613;color:#fff;text-decoration:none;padding:14px 28px;border-radius:4px;font-weight:700;font-size:14px;display:inline-block">
@@ -96,7 +102,7 @@ function plantillaParticipante(nombre: string, url: string): string {
       </a>
     </p>
     <p style="font-size:12px;color:#6b6b6b;line-height:1.6">
-      El enlace es personal y vence en 7 días. También puedes firmarla desde tu sesión en NAVES, en «Mi acta».
+      El enlace es personal y vence en ${DIAS_ENLACE_PARTICIPANTE} días. También puedes firmarla entrando a NAVES con tu usuario: al entrar verás el aviso «Tu acta está lista para firmar».
       Si no funciona el botón, copia esta dirección en tu navegador:<br>
       <span style="word-break:break-all">${url}</span>
     </p>
@@ -252,8 +258,52 @@ router.post('/:cohorteId/enviar', ...soloAdmin, async (req: AuthenticatedRequest
   const ids = ((listas ?? []) as any[]).map((a) => a.id);
   if (!ids.length) return res.json({ enviadas: 0 });
   await supabaseAdmin.from('acta').update({ estado: 'enviada', enviada_en: new Date().toISOString() }).in('id', ids);
-  res.json({ enviadas: ids.length });
+  // Al habilitar la firma, a cada participante le sale su correo con el enlace
+  // (Daniel, 04/12/2026: antes no se enteraba y no encontraba cómo firmar).
+  // Sale en segundo plano, en la fila de correos y espaciado, para no repetir
+  // el bloqueo de Zoho del 03/12.
+  avisarParticipantes(req.params.cohorteId, ids, req.user?.profesorId ?? null);
+  res.json({ enviadas: ids.length, participantes_avisados: ids.length });
 });
+
+/** Correo de firma a cada participante de estas actas, uno por uno en la fila. */
+function avisarParticipantes(cohorteId: string, actaIds: number[], creadoPor: string | null, recordatorio = false): void {
+  for (const id of actaIds) {
+    void enFilaDeCorreo(() => crearEnlacesFirma(cohorteId, { roles: ['participante'], actaIds: [id], enviar: true, creadoPor, recordatorio }))
+      .catch((e) => console.error('[actas.aviso-participante] acta', id, e?.message ?? e));
+  }
+}
+
+/**
+ * Recordatorios al participante que no ha firmado: a los 3 días del último
+ * correo, máximo 2. Lo revisa el servidor cada hora. Solo cohortes activas y
+ * solo actas con un correo de firma ya enviado (el primero lo manda la
+ * coordinación o «Habilitar firma», nunca este proceso).
+ */
+const RECORDATORIO_CADA_DIAS = 3;
+const RECORDATORIOS_MAX = 2;
+export async function enviarRecordatoriosDeFirma(): Promise<number> {
+  const { data: cohs } = await supabaseAdmin.from('cohortes').select('id').eq('activa', true);
+  const activas = ((cohs ?? []) as any[]).map((c) => c.id);
+  if (!activas.length) return 0;
+  const limite = new Date(Date.now() - RECORDATORIO_CADA_DIAS * 24 * 3600 * 1000).toISOString();
+  const { data } = await supabaseAdmin.from('acta')
+    .select('id, cohorte_id, firmas')
+    .in('cohorte_id', activas).eq('estado', 'enviada').eq('part_correo_estado', 'enviado')
+    .lt('part_correo_en', limite).lt('part_recordatorios', RECORDATORIOS_MAX);
+  const pendientes = ((data ?? []) as any[]).filter((a) =>
+    ((a.firmas ?? []) as any[]).some((f) => f.rol === 'participante' && f.estado !== 'firmada'));
+  for (const a of pendientes) avisarParticipantes(a.cohorte_id, [a.id], null, true);
+  if (pendientes.length) console.log(`[actas.recordatorios] ${pendientes.length} recordatorio(s) en la fila`);
+  return pendientes.length;
+}
+
+/** Marca que el participante ya abrió su acta (enlace o «Mi acta»). */
+async function marcarAbierta(actaIds: number[]): Promise<void> {
+  if (!actaIds.length) return;
+  await supabaseAdmin.from('acta').update({ part_abierto_en: new Date().toISOString() })
+    .in('id', actaIds).is('part_abierto_en', null);
+}
 
 // GET /api/actas/lote/:cohorteId — actas agrupadas por firmante (para firma en lote).
 router.get('/lote/:cohorteId', ...soloAdmin, async (req: AuthenticatedRequest, res) => {
@@ -774,6 +824,8 @@ export async function crearEnlacesFirma(cohorteId: string, op: {
   // Envío masivo: profesores, directores y jurados solo reciben las actas que
   // el participante ya firmó (Daniel, 24/11/2026). Las demás se anotan aquí.
   soloConParticipanteFirmado?: boolean; esperandoParticipante?: number[];
+  // Recordatorio al participante: otro asunto y texto, y cuenta en part_recordatorios.
+  recordatorio?: boolean;
 }) {
   const soloRoles = op.roles ?? [];
   let q = supabaseAdmin.from('acta').select('id, firmas, estado, participante_id, nombre_participante').eq('cohorte_id', cohorteId);
@@ -866,8 +918,9 @@ export async function crearEnlacesFirma(cohorteId: string, op: {
       rol: g.rol, firmante_nombre: g.nombre,
       firmante_email: email,
       acta_ids: g.actaIds,
-      // 7 días: suficiente para firmar sin dejar la puerta abierta un mes.
-      expira_en: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+      // Tribunal: 7 días. Participante: 30, porque firma una sola vez y a su
+      // ritmo; si vence, igual puede firmar en NAVES → «Mi acta».
+      expira_en: new Date(Date.now() + (g.rol === 'participante' ? DIAS_ENLACE_PARTICIPANTE : DIAS_ENLACE_TRIBUNAL) * 24 * 3600 * 1000).toISOString(),
       creado_por: op.creadoPor,
     });
     if (error) throw new Error(error.message);
@@ -876,13 +929,29 @@ export async function crearEnlacesFirma(cohorteId: string, op: {
       const url = `${PUBLIC_URL}/actas/firmar/${token}`;
       const n = g.actaIds.length;
       const r = g.rol === 'participante'
-        ? await sendEmail(email, 'Tu acta de trabajo de grado está lista para firmar', plantillaParticipante(g.nombre, url))
+        ? await sendEmail(email,
+          op.recordatorio ? 'Recordatorio: tu acta de trabajo de grado está pendiente de tu firma' : 'Tu acta de trabajo de grado está lista para firmar',
+          plantillaParticipante(g.nombre, url, !!op.recordatorio))
         : await sendEmail(
           email,
           `Actas por firmar — Trabajo de Grado MBA (${n})`,
           plantillaFirma(g.nombre, n, url),
         );
       correo = r.ok ? 'enviado' : (r.reason ?? 'no enviado');
+    }
+    // Seguimiento del participante para el panel (sql/67): cuándo le salió el
+    // correo, o por qué no.
+    if (g.rol === 'participante' && op.enviar) {
+      const seg: any = email
+        ? (correo === 'enviado'
+          ? { part_correo_en: new Date().toISOString(), part_correo_estado: 'enviado' }
+          : { part_correo_estado: String(correo ?? 'no enviado').slice(0, 200) })
+        : { part_correo_estado: 'sin_correo' };
+      if (op.recordatorio && correo === 'enviado') {
+        const { data: act } = await supabaseAdmin.from('acta').select('part_recordatorios').in('id', g.actaIds);
+        seg.part_recordatorios = Math.max(0, ...((act ?? []) as any[]).map((x) => x.part_recordatorios ?? 0)) + 1;
+      }
+      await supabaseAdmin.from('acta').update(seg).in('id', g.actaIds);
     }
     creados.push({
       rol: g.rol, nombre: g.nombre, actas: g.actaIds.length,
@@ -925,6 +994,7 @@ router.post('/enlaces/:cohorteId', ...soloAdmin, async (req: AuthenticatedReques
 router.get('/firmar/:token', async (req, res) => {
   const e = await abrirEnlace(req.params.token, res);
   if (!e) return;
+  if (e.rol === 'participante') void marcarAbierta((e.acta_ids ?? []).map(Number)).catch(() => undefined);
   const { data: actas } = await supabaseAdmin.from('acta')
     .select(CAMPOS_FIRMANTE).in('id', e.acta_ids);
   res.json({
@@ -1105,6 +1175,7 @@ router.get('/mi-acta', ...soloParticipante, async (req: AuthenticatedRequest, re
   // 'faltan_datos' = la sustentación aún no ha terminado (o falta algún dato
   // de la programación). 'anulada' = el admin la anuló.
   const disponible = !['faltan_datos', 'anulada'].includes(a.estado);
+  if (disponible && !yaFirme) void marcarAbierta([a.id]).catch(() => undefined);
 
   res.json({
     existe: true,

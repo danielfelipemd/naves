@@ -31,7 +31,7 @@ import cohortesRouter from './routes/cohortes.js';
 import directoresRouter from './routes/directores.js';
 import profesorConsultaRouter from './routes/profesor-consulta.js';
 import trabajosSectorRouter from './routes/trabajos-sector.js';
-import actasRouter from './routes/actas.js';
+import actasRouter, { enviarRecordatoriosDeFirma } from './routes/actas.js';
 import dashboardControlRouter from './routes/dashboard-control.js';
 import aolRouter from './routes/aol.js';
 import sectoresRouter from './routes/sectores.js';
@@ -158,4 +158,12 @@ elegirConexionSupabase().finally(() => {
   app.listen(config.port, () => {
     console.log(`naves-backend listening on :${config.port} (${config.nodeEnv}) — Supabase por la red ${config.supabase.via}`);
   });
+  // Recordatorios de firma al participante (routes/actas.ts): cada hora; el
+  // primero 10 min después de arrancar, para no sumar correos a un despliegue.
+  // ACTAS_RECORDATORIOS=off los apaga.
+  if (process.env.ACTAS_RECORDATORIOS !== 'off') {
+    const revisar = () => { enviarRecordatoriosDeFirma().catch((e) => console.error('[actas.recordatorios]', e?.message ?? e)); };
+    setTimeout(revisar, 10 * 60 * 1000);
+    setInterval(revisar, 60 * 60 * 1000);
+  }
 });

@@ -5,6 +5,7 @@ import { Modal } from '../components/inalde/Modal';
 import { useAuth } from '../auth/store';
 import { api } from '../lib/api';
 import { formatBackendError } from '../lib/errors';
+import { AvisoActaPendiente, useEstadoMiActa } from '../components/inalde/AvisoActaPendiente';
 
 type Modalidad = 'business_plan' | 'caso' | 'proyecto_investigacion';
 
@@ -64,6 +65,8 @@ export default function Dashboard() {
   }, [role, requierePerfil, navigate]);
   const isSuperAdmin = (user?.app_metadata as any)?.es_super_admin === true;
   const isProfesor = role === 'profesor' || role === 'super_admin';
+  // ¿Tiene el acta lista para firmar? Si sí, va arriba de todo (AvisoActaPendiente).
+  const estadoActa = useEstadoMiActa(role === 'participante');
 
   const [modalidad, setModalidad] = useState<Modalidad | null>(null);
   const [cargando, setCargando] = useState(true);
@@ -284,6 +287,7 @@ export default function Dashboard() {
           {/* Vista participante */}
           {role === 'participante' && (
             <>
+              <AvisoActaPendiente estado={estadoActa} />
               {error && (
                 <div className="rounded border-l-4 border-inalde-red bg-red-50 px-4 py-3 text-sm mb-6">
                   {error}
@@ -406,10 +410,18 @@ export default function Dashboard() {
                     <Link to="/mi-acta" className="card-inalde-interactive flex items-center gap-5 p-6">
                       <div className="text-4xl">✍️</div>
                       <div className="flex-1">
-                        <h2 className="font-primary font-bold text-lg mb-1">Mi acta</h2>
-                        <p className="text-inalde-gray text-sm">Lee y firma tu acta de entrega de trabajo de grado. Se habilita cuando termina tu sustentación.</p>
+                        <h2 className="font-primary font-bold text-lg mb-1">
+                          Mi acta
+                          {estadoActa === 'por_firmar' && <span className="ml-2 align-middle text-[10px] uppercase tracking-wider font-bold px-2 py-0.5 rounded bg-inalde-red text-white">Pendiente de tu firma</span>}
+                          {estadoActa === 'firmada' && <span className="ml-2 align-middle text-[10px] uppercase tracking-wider font-bold px-2 py-0.5 rounded bg-green-100 text-green-800">✓ Firmada</span>}
+                        </h2>
+                        <p className="text-inalde-gray text-sm">
+                          {estadoActa === 'por_firmar' ? 'Tu acta ya está lista: revísala y fírmala.'
+                            : estadoActa === 'firmada' ? 'Ya firmaste tu acta. Aquí ves en qué van las demás firmas.'
+                            : 'Lee y firma tu acta de entrega de trabajo de grado. Se habilita cuando termina tu sustentación.'}
+                        </p>
                       </div>
-                      <span className="text-sm font-semibold text-inalde-red whitespace-nowrap">Entrar →</span>
+                      <span className="text-sm font-semibold text-inalde-red whitespace-nowrap">{estadoActa === 'por_firmar' ? 'Firmar →' : 'Entrar →'}</span>
                     </Link>
                   </div>
 
