@@ -123,6 +123,12 @@ const ROL_EN_ACTA: Record<string, string> = {
   proyecto_investigacion: 'Director del proyecto',
 };
 
+const NOMBRE_MODALIDAD: Record<string, string> = {
+  business_plan: 'Business Plan',
+  caso: 'Caso',
+  proyecto_investigacion: 'Proyecto de investigación',
+};
+
 interface Profesor { nombre: string; orientacion: 'Director' | 'Jurado'; rol: string }
 
 const dec = (s: string | null | undefined) => { try { return s ? decryptPII(s) : ''; } catch { return ''; } };
@@ -210,6 +216,8 @@ export async function excelCvlacCohorte(cohorteId: string): Promise<{ buffer: Bu
   ws.columns = [
     { header: 'Tipo de producto', key: 'tipo', width: 30 },
     { header: 'Nombre del trabajo', key: 'trabajo', width: 42 },
+    // Daniel, 04/12/2026: «una columna en la que se identifique si fue caso o bp».
+    { header: 'Modalidad', key: 'modalidad', width: 22 },
     { header: 'Fecha de inicio', key: 'inicio', width: 16 },
     { header: 'Fecha de fin', key: 'fin', width: 16 },
     { header: 'Tipo de orientación', key: 'orientacion', width: 18 },
@@ -255,6 +263,7 @@ export async function excelCvlacCohorte(cohorteId: string): Promise<{ buffer: Bu
     const datos = {
       tipo: TIPO_PRODUCTO_CVLAC,
       trabajo,
+      modalidad: (modalidad && NOMBRE_MODALIDAD[modalidad]) || '',
       inicio: fechaInicio,
       fin: fechaFin,
       paginas: numPaginas ?? '',

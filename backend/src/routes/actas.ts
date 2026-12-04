@@ -4,6 +4,7 @@ import { supabaseAdmin } from '../db/supabase.js';
 import { requireAuth, requireRole, type AuthenticatedRequest } from '../auth/middleware.js';
 import { generarActasCohorte } from '../services/actas/generar.js';
 import { buildActaPDF, buildLoteActasPDF } from '../services/actas/pdf-acta.js';
+import JSZip from 'jszip';
 import { firmar, ultimoHash, verificarCadena } from '../services/actas/firma.js';
 import { sha256Hex } from '../auth/crypto.js';
 import { ipCliente } from '../lib/ip-cliente.js';
@@ -1478,6 +1479,48 @@ router.get('/lotes/:cohorteId/pdf', ...adminOAsistente, async (req: Authenticate
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="actas-${req.params.cohorteId}${sufijo}.pdf"`);
   res.send(pdf);
+});
+
+// GET /api/actas/lotes/:cohorteId/zip — «Exportar actas para Sedona» (Juan
+// Manuel Vicaría vía Daniel, 04/12/2026): un PDF por acta completa (el acta y
+// su constancia de firmas, el mismo PDF de «Descargar PDF con firmas»), todos
+// en un ZIP «Actas <cohorte>.zip». Cada PDF: «<participante> - <cohorte>.pdf».
+router.get('/lotes/:cohorteId/zip', ...adminOAsistente, async (req: AuthenticatedRequest, res) => {
+  const { data: coh } = await supabaseAdmin.from('cohortes').select('etiqueta').eq('id', req.params.cohorteId).maybeSingle();
+  if (!coh) return res.status(404).json({ error: 'COHORTE_NO_ENCONTRADA' });
+  const etiqueta = String((coh as any).etiqueta ?? req.params.cohorteId);
+
+  const { data: actas, error } = await supabaseAdmin.from('acta').select('*').eq('cohorte_id', req.params.cohorteId);
+  if (error) return res.status(500).json({ error: error.message });
+  // Completa = con TODAS sus firmas; una anulada no va.
+  const completas = ((actas ?? []) as any[])
+    .filter((a) => !['faltan_datos', 'anulada'].includes(a.estado) && !a.anulada_en
+      && ((a.firmas ?? []) as any[]).length > 0
+      && ((a.firmas ?? []) as any[]).every((f) => f.estado === 'firmada'))
+    .sort((a, b) => String(a.nombre_participante ?? '').localeCompare(String(b.nombre_participante ?? ''), 'es'));
+  if (!completas.length) {
+    return res.status(404).json({ error: 'SIN_ACTAS_COMPLETAS', mensaje: 'Todavía no hay actas con todas las firmas.' });
+  }
+
+  // Nombre de archivo válido en Windows y Mac, sin repetir.
+  const limpio = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const usados = new Set<string>();
+  const zip = new JSZip();
+  for (const a of completas) {
+    const base = limpio(`${a.nombre_participante || `Acta ${a.id}`} - ${etiqueta}`);
+    let nombre = `${base}.pdf`;
+    for (let n = 2; usados.has(nombre.toLowerCase()); n++) nombre = `${base} (${n}).pdf`;
+    usados.add(nombre.toLowerCase());
+    zip.file(nombre, await buildActaPDF(a));
+  }
+  const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+
+  const archivo = limpio(`Actas ${etiqueta}`) + '.zip';
+  const ascii = archivo.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '');
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(archivo)}`);
+  res.setHeader('X-Actas', String(completas.length));
+  res.send(buf);
 });
 
 // GET /api/actas/:id(\\d+)/verificar — comprueba que la cadena de firmas no

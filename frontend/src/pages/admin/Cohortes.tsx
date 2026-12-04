@@ -185,30 +185,6 @@ export default function Cohortes() {
     }
   }
 
-  // «Exportar datos para el CvLAC»: Excel con una fila por participante y por
-  // cada profesor de su acta (backend: services/cvlac.ts).
-  const [bajandoCvlac, setBajandoCvlac] = useState<string | null>(null);
-  async function exportarCvlac(c: Cohorte) {
-    setMsg(null);
-    setBajandoCvlac(c.id);
-    try {
-      // Sin tope de tiempo: la primera vez cuenta las páginas de cada PDF final.
-      const resp = await api.get(`/admin/cohortes/${c.id}/cvlac`, { responseType: 'blob', timeout: 0 });
-      const url = URL.createObjectURL(resp.data);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Participantes CvLAC ${c.etiqueta}.xlsx`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch (e: any) {
-      setMsg({ kind: 'err', text: formatBackendError(e) });
-    } finally {
-      setBajandoCvlac(null);
-    }
-  }
-
   async function cargarExcel(cohorteId: string, file: File) {
     setMsg(null);
     const problema = await revisarFormato(file, FORMATOS.cargaExcel);
@@ -546,13 +522,6 @@ export default function Cohortes() {
 
               {isOpen && editing !== c.id && (
                 <div className="p-4 space-y-4 text-xs border-t border-inalde-gray-light">
-                  <div>
-                    <button type="button" onClick={() => exportarCvlac(c)} disabled={bajandoCvlac === c.id}
-                      title="Excel con una fila por participante y por cada profesor de su acta (director o jurado)"
-                      className="text-xs font-semibold px-4 py-2 rounded border-2 border-inalde-gold text-inalde-text hover:bg-inalde-gold/10 transition disabled:opacity-60">
-                      {bajandoCvlac === c.id ? 'Preparando Excel…' : '📊 Exportar datos para el CvLAC'}
-                    </button>
-                  </div>
                   <div className="grid sm:grid-cols-2 gap-2">
                     {fechaFields.map(([k, label]) => {
                       const v = (c as any)[k];

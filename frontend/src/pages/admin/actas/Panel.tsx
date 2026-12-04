@@ -294,6 +294,51 @@ export default function ActasPanel() {
     }
   }
 
+  // «Exportar actas para Sedona»: ZIP con un PDF por acta completa (el acta y su
+  // constancia de firmas). Lo arma el backend (GET /actas/lotes/:cohorte/zip).
+  async function exportarSedona() {
+    const etiqueta = cohortes.find((c) => c.id === cohorte)?.etiqueta ?? cohorte;
+    setAccion('sedona'); setErr(''); setOkMsg('');
+    try {
+      const r = await api.get(`/actas/lotes/${cohorte}/zip`, { responseType: 'blob', timeout: 0 });
+      const url = URL.createObjectURL(r.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Actas ${etiqueta}.zip`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      const n = Number(r.headers?.['x-actas'] ?? 0);
+      setOkMsg(n ? `ZIP descargado con ${n} acta${n === 1 ? '' : 's'} completa${n === 1 ? '' : 's'}.` : 'ZIP descargado.');
+    } catch (e) {
+      setErr(formatBackendError(e));
+    } finally {
+      setAccion('');
+    }
+  }
+
+  // «Exportar datos para el CvLAC»: Excel con una fila por participante y por
+  // cada profesor de su acta (backend: services/cvlac.ts). Todas las
+  // exportaciones van en esta pantalla (Juan Manuel Vicaría, 04/12/2026).
+  async function exportarCvlac() {
+    const etiqueta = cohortes.find((c) => c.id === cohorte)?.etiqueta ?? cohorte;
+    setAccion('cvlac'); setErr(''); setOkMsg('');
+    try {
+      // Sin tope de tiempo: la primera vez cuenta las páginas de cada PDF final.
+      const r = await api.get(`/admin/cohortes/${cohorte}/cvlac`, { responseType: 'blob', timeout: 0 });
+      const url = URL.createObjectURL(r.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Participantes CvLAC ${etiqueta}.xlsx`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setOkMsg('Excel para el CvLAC descargado.');
+    } catch (e) {
+      setErr(formatBackendError(e));
+    } finally {
+      setAccion('');
+    }
+  }
+
   async function correr(nombre: string, fn: () => Promise<void>, exito: string) {
     setAccion(nombre); setErr(''); setOkMsg('');
     try { await fn(); setOkMsg(exito); await cargar(); }
@@ -523,10 +568,25 @@ export default function ActasPanel() {
                 {enviandoEnlaces ? 'Enviando…' : '✉️ Enviar correo al Director de Cohorte'}
               </button>
               <Link to={`/admin/actas/lote?cohorte=${cohorte}`} className="btn-inalde-secondary">Ir a firma en lote →</Link>
-              <Link to={`/admin/actas/impresion?cohorte=${cohorte}`} className="btn-inalde-secondary">🖨️ Impresión por lotes →</Link>
               <button type="button" className="btn-inalde-ghost" onClick={archivar} disabled={!!accion}>
                 {accion === 'archivar' ? 'Archivando…' : 'Archivar completas'}
               </button>
+            </div>
+
+            {/* Exportaciones: todas aquí (Juan Manuel Vicaría, 04/12/2026). */}
+            <div className="mt-5 border-t border-inalde-gray-light pt-4">
+              <p className="text-xs uppercase tracking-wider font-semibold text-inalde-gray mb-3">Exportar</p>
+              <div className="flex flex-wrap gap-3">
+                <button type="button" className="btn-inalde-secondary" onClick={() => { void exportarSedona(); }} disabled={!!accion}
+                  title="Un PDF por cada acta completa (acta y constancia de firmas), todos en un ZIP">
+                  {accion === 'sedona' ? 'Preparando ZIP…' : '📦 Exportar actas para Sedona'}
+                </button>
+                <button type="button" className="btn-inalde-secondary" onClick={() => { void exportarCvlac(); }} disabled={!!accion}
+                  title="Excel con una fila por participante y por cada profesor de su acta (director o jurado)">
+                  {accion === 'cvlac' ? 'Preparando Excel…' : '📊 Exportar datos para el CvLAC'}
+                </button>
+                <Link to={`/admin/actas/impresion?cohorte=${cohorte}`} className="btn-inalde-secondary">🖨️ Impresión por lotes (PDF) →</Link>
+              </div>
             </div>
 
             {resultadoEnlaces && (
