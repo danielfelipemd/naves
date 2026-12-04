@@ -103,9 +103,40 @@ function plantilla(a: any, modalidad: string, etiqueta: string): string {
  * configurados. Nunca lanza: la firma ya quedó guardada y un fallo de correo
  * no debe deshacerla ni romper la respuesta al firmante.
  */
-export async function enviarCopiaActaFirmada(
+/**
+ * Las copias salen EN FILA y espaciadas, nunca en ráfaga.
+ *
+ * El 03/12/2026 la firma en lote completó 40 actas a la vez y salieron 80
+ * correos con PDF en 4 minutos: Zoho bloqueó la cuenta de envío («550 5.4.6
+ * Unusual sending activity detected») y desde ahí no salió ningún correo del
+ * sistema, tampoco los de firma. Una sola fila para todo el proceso, con una
+ * pausa entre correo y correo (COPIAS_INTERVALO_MS, 10 s por defecto).
+ */
+const INTERVALO_MS = Number(process.env.COPIAS_INTERVALO_MS ?? 10_000);
+let fila: Promise<unknown> = Promise.resolve();
+let ultimoEnvio = 0;
+const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function turnoDeEnvio(): Promise<void> {
+  const falta = ultimoEnvio + INTERVALO_MS - Date.now();
+  if (falta > 0) await esperar(falta);
+  ultimoEnvio = Date.now();
+}
+
+export function enviarCopiaActaFirmada(
   actaId: number | string,
   enviar: Enviar = sendEmail,
+  soloA?: string[],
+): Promise<{ enviada: string[]; fallida: string[]; omitida?: string }> {
+  const p = fila.then(() => enviarCopiaAhora(actaId, enviar, soloA));
+  fila = p.catch(() => undefined);
+  return p;
+}
+
+async function enviarCopiaAhora(
+  actaId: number | string,
+  enviar: Enviar,
+  soloA?: string[],
 ): Promise<{ enviada: string[]; fallida: string[]; omitida?: string }> {
   try {
     const { data: a } = await supabaseAdmin.from('acta').select('*').eq('id', actaId).maybeSingle();
@@ -127,6 +158,11 @@ export async function enviarCopiaActaFirmada(
     for (const as of asistentes.ok ? asistentes.valor : []) {
       if (!vistos.has(as.email)) { vistos.add(as.email); destinos.push({ email: as.email, origen: 'asistente' }); }
     }
+    // Reenvío de copias que fallaron: solo a esos correos, no a todos otra vez.
+    if (soloA?.length) {
+      const pedir = new Set(soloA.map((e) => e.toLowerCase()));
+      for (let i = destinos.length - 1; i >= 0; i--) if (!pedir.has(destinos[i].email)) destinos.splice(i, 1);
+    }
     if (!destinos.length) return { enviada: [], fallida: [], omitida: 'SIN_CORREOS' };
 
     const pdf = await buildActaPDF(a as any);
@@ -140,6 +176,7 @@ export async function enviarCopiaActaFirmada(
     const fallida: string[] = [];
     // Uno por uno: si un buzón rechaza, los demás igual reciben su copia.
     for (const { email: dest, origen } of destinos) {
+      await turnoDeEnvio();
       const r = await enviar(dest, asunto, html, adjunto);
       (r.ok ? enviada : fallida).push(dest);
       if (!r.ok) console.error('[actas.copia] no se pudo enviar la copia del acta', actaId, 'a', dest, r.reason);

@@ -382,13 +382,21 @@ export default function Acta() {
       const sinEnviar: Array<{ participante: string; motivo: string }> = (r.data as any)?.sin_enviar ?? [];
       const nActas = ((r.data as any)?.actas ?? [id]).length;
       setEnlaces(lista);
-      const base = lista.length ? (nActas > 1 ? `Correos de firma enviados para las ${nActas} actas del proyecto.` : 'Correos de firma enviados.')
+      // Lo que dice la pantalla sale de lo que pasó con CADA correo. Antes
+      // decía «Correos de firma enviados» también cuando Zoho los rechazaba
+      // (03/12/2026, cuenta bloqueada por «actividad inusual»).
+      const salieron = lista.filter((e: any) => e.correo === 'enviado').length;
+      const fallaron = lista.length - salieron;
+      const proyecto = nActas > 1 ? ` (${nActas} actas del proyecto)` : '';
+      const base = lista.length
+        ? `${salieron} correo${salieron === 1 ? '' : 's'} de firma enviado${salieron === 1 ? '' : 's'}${fallaron ? `, ${fallaron} fallaron` : ''}${proyecto}.`
         : bp ? 'Los autores ya firmaron: no había a quién escribir. Al profesor y al Director de Cohorte se les manda en bloque.'
         : 'No se envió ningún correo: no había firmantes pendientes en este paso.';
       const aviso = sinEnviar.length
         ? ` No se envió la de ${sinEnviar.map((s) => `${s.participante} (${s.motivo})`).join(', ')}.`
         : '';
-      setOkMsg(base + aviso);
+      if (fallaron) setErr(base + ' Revisa abajo a quién no le llegó.' + aviso);
+      else setOkMsg(base + aviso);
     } catch (e) {
       setErr(formatBackendError(e));
     } finally {

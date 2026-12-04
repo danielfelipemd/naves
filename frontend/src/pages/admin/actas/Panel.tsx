@@ -273,6 +273,8 @@ export default function ActasPanel() {
       const enlaces = (r.data as any)?.enlaces ?? [];
       const esperando: number = (r.data as any)?.esperando_participante ?? 0;
       setResultadoEnlaces(enlaces);
+      const fallaron = enlaces.filter((e: any) => e.correo !== 'enviado').length;
+      if (fallaron) setErr(`${fallaron} de ${enlaces.length} correos no se pudieron enviar. Revisa la lista de abajo.`);
       if (esperando > 0) {
         setOkMsg(`${esperando} acta${esperando === 1 ? '' : 's'} no se incluy${esperando === 1 ? 'ó' : 'eron'}: espera${esperando === 1 ? '' : 'n'} la firma del participante.`);
       }
@@ -481,7 +483,14 @@ export default function ActasPanel() {
             {resultadoEnlaces && (
               <div className="mt-4 border-t border-inalde-gray-light pt-3">
                 <p className="text-xs uppercase tracking-wider font-semibold text-inalde-gray mb-2">
-                  {resultadoEnlaces.length} enlace{resultadoEnlaces.length === 1 ? '' : 's'} creado{resultadoEnlaces.length === 1 ? '' : 's'}
+                  {(() => {
+                    // Cuántos correos salieron y cuántos fallaron: antes solo
+                    // decía cuántos enlaces se crearon, aunque Zoho rechazara
+                    // los correos (03/12/2026).
+                    const ok = resultadoEnlaces.filter((e) => e.correo === 'enviado').length;
+                    const mal = resultadoEnlaces.length - ok;
+                    return `${ok} correo${ok === 1 ? '' : 's'} enviado${ok === 1 ? '' : 's'}${mal ? ` · ${mal} fallaron` : ''}`;
+                  })()}
                 </p>
                 <div className="space-y-1 max-h-[160px] overflow-auto">
                   {resultadoEnlaces.map((e, i) => (
