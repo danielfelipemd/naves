@@ -12,6 +12,7 @@ import { sendEmail } from '../services/email.js';
 import { decryptPII } from '../auth/crypto.js';
 import { config } from '../config.js';
 import { esCalificacion } from '../services/actas/calificacion.js';
+import { nombreCanonico } from '../lib/nombresRegistrados.js';
 import { enviarCopiaActaFirmada, leerCopias, guardarCopias, normalizarCopias } from '../services/actas/copia-firmadas.js';
 
 // =====================================================================
@@ -387,7 +388,11 @@ router.post('/micro/:token', async (req, res) => {
   if (!m) return res.status(404).json({ error: 'ENLACE_NO_VALIDO' });
   if ((m as any).usado) return res.status(409).json({ error: 'YA_DILIGENCIADO' });
   const b = req.body ?? {};
-  const jurados = Array.isArray(b.jurados) ? b.jurados.filter((j: any) => j?.nombre) : [];
+  const registrados = await nombresRegistrados((m as any).cohorte_id);
+  const jurados = Array.isArray(b.jurados)
+    ? b.jurados.filter((j: any) => typeof j?.nombre === 'string' && j.nombre.trim())
+        .map((j: any) => ({ ...j, nombre: nombreCanonico(j.nombre, registrados) }))
+    : [];
   // El Caso se califica (A…C); el Proyecto de Investigación sigue con
   // aceptado/rechazado.
   const esCaso = (await modalidadDeProyecto((m as any).cohorte_id, (m as any).proyecto_id)) === 'caso';
@@ -428,6 +433,24 @@ router.post('/:cohorteId/archivar', ...soloAdmin, async (req: AuthenticatedReque
 // calificación), abrir un acta antes de que el cronograma la habilite y
 // mandarla a firma en el momento que quiera, una por una.
 // =====================================================================
+
+/**
+ * Nombres completos de profesores, directores y panelistas, para que un nombre
+ * escrito a mano en el acta quede como está registrado (ver lib/nombresRegistrados).
+ */
+async function nombresRegistrados(cohorteId: string): Promise<string[]> {
+  const [p, d, pa] = await Promise.all([
+    supabaseAdmin.from('profesores').select('nombre_completo'),
+    supabaseAdmin.from('directores').select('nombre_completo'),
+    supabaseAdmin.from('panelistas').select('nombre_completo').eq('cohorte_id', cohorteId),
+  ]);
+  return [p.data, d.data, pa.data].flatMap((x) => ((x ?? []) as any[]).map((r) => r.nombre_completo)).filter(Boolean);
+}
+
+function canonizarAjuste(aj: Record<string, any>, registrados: string[]): void {
+  if (aj.director_nombre) aj.director_nombre = nombreCanonico(aj.director_nombre, registrados);
+  if (Array.isArray(aj.jurados)) aj.jurados = aj.jurados.map((j: any) => ({ ...j, nombre: nombreCanonico(j.nombre, registrados) }));
+}
 
 /** Campos que el super admin puede fijar a mano en un acta. */
 function leerAjuste(b: any): { ajuste: Record<string, any>; error?: string } {
@@ -480,6 +503,7 @@ router.post('/:id(\\d+)/ajustes', ...soloAdmin, async (req: AuthenticatedRequest
   const { data: base } = await supabaseAdmin.from('acta').select('id, cohorte_id, equipo_id, modalidad').eq('id', Number(req.params.id)).maybeSingle();
   if (!base) return res.status(404).json({ error: 'ACTA_NO_ENCONTRADA' });
   const b = base as any;
+  if (ajuste.director_nombre || ajuste.jurados) canonizarAjuste(ajuste, await nombresRegistrados(b.cohorte_id));
   if (ajuste.calificacion && b.modalidad !== 'caso') {
     return res.status(400).json({ error: 'DATO_NO_VALIDO', mensaje: 'La calificación A a C es solo para las actas de Caso.' });
   }
