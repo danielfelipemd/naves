@@ -43,6 +43,8 @@ export interface QuickScreen {
   balance_cuadra: boolean | null;  // null = no se encontró el balance para comprobarlo
   balance_detalle: BalanceDetalle | null;
   compuertas_bloqueantes: string[];
+  /** Versión de la extracción con que se juzgó (la pone el pipeline; ver extraccion.ts). */
+  extraccion?: number;
 }
 
 export interface PaginaPdf { num: number; text: string }

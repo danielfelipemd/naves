@@ -6,12 +6,13 @@ import { cargarXlsx } from '../../lib/excel.js';
 import { cargarCerebro, juzgar, type Cerebro, type OpcionesJuicio } from './juicio.js';
 import { quickScreen, VERSION_QUICK_SCREEN, type QuickScreen, type PaginaPdf } from './quick-screen.js';
 import { normalizarResultado, type ResultadoNormalizado } from './resultado.js';
+import { textoBpParaIa, excelParaIa, VERSION_EXTRACCION, type TraitGuia } from './extraccion.js';
 
 export type { QuickScreen } from './quick-screen.js';
 
 // =====================================================================
 // AoL §7 — Pipeline calificador. Flujo por trabajo:
-//   7.2 quick screen (determinístico, quick-screen.ts) → 7.3 extracción (LEER) →
+//   7.2 quick screen (determinístico, quick-screen.ts) → 7.3 extracción (LEER, extraccion.ts) →
 //   7.4 juicio (JUZGAR, Claude) + normalización (resultado.ts) →
 //   7.5 verificación R1 + R6 → guardar aol_analisis
 // =====================================================================
@@ -42,59 +43,7 @@ async function abrirModelo(buf: Buffer): Promise<ExcelJS.Workbook> {
   }
 }
 
-// --- 7.3 Extracción (LEER, R4): paquetes por trait ------------------------
-// Anclas pragmáticas por trait para localizar las páginas de su fuente_ia.
-const ANCLAS: Record<number, RegExp | null> = {
-  1: /secci[oó]n 5|(^|\D)5\.1|mercado|oportunidad|competencia/i,
-  2: /(^|\D)5\.2|TAM|SAM|SOM|dimensionamiento/i,
-  3: /(^|\D)5\.[34]|(^|\D)6\.[1-4]|competidor|posicionamiento|cliente|plan comercial/i,
-  4: null, // tabla de contenido completa: se usa el texto de índice + todas las secciones
-  5: /secci[oó]n 8|(^|\D)8\.[1-7]|econ[oó]mic|financier|vpn|tir|flujo de caja|balance/i,
-  6: /secci[oó]n 3|(^|\D)3\.[123]|canvas|concepto del negocio|oferta de valor/i,
-};
-
-// Número de columna → letras de Excel (1=A, 27=AA).
-function colLetra(n: number): string {
-  let s = '';
-  for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s;
-  return s;
-}
-
-function extraerExcelTexto(wb: ExcelJS.Workbook): string {
-  const partes: string[] = [];
-  for (const ws of wb.worksheets) {
-    const filas: string[] = [];
-    ws.eachRow((row, i) => {
-      if (i > 60) return;
-      const celdas: string[] = [];
-      row.eachCell((c, col) => {
-        const v = (c as any).formula ? c.result ?? c.value : c.value;
-        const txt = v == null ? '' : String(typeof v === 'object' ? (v as any).result ?? '' : v).trim();
-        if (txt) celdas.push(`${ws.name}!${colLetra(col)}${i}=${txt}`);
-      });
-      if (celdas.length) filas.push(celdas.join('  '));
-    });
-    if (filas.length) partes.push(`--- Hoja ${ws.name} ---\n${filas.join('\n')}`);
-  }
-  return partes.join('\n\n').slice(0, 20000);
-}
-
-interface Trait { id: number; nombre_en: string; fuente_ia: string; }
-
-function paquetesPorTrait(pages: Array<{ num: number; text: string }>, traits: Trait[], excelTexto: string): string {
-  const bloques: string[] = [];
-  for (const t of traits.sort((a, b) => a.id - b.id)) {
-    const anc = ANCLAS[t.id];
-    const rel = anc ? pages.filter((p) => anc.test(p.text)) : pages; // trait 4: todo el documento
-    const extractos = rel.length
-      ? rel.map((p) => `[p.${p.num}] ${p.text.replace(/\s+/g, ' ').trim()}`)
-      : ['SECCIÓN NO ENCONTRADA'];
-    let bloque = `=== TRAIT ${t.id} — ${t.nombre_en} ===\nLA IA CONSULTA: ${t.fuente_ia}\n${extractos.join('\n\n')}`;
-    if (t.id === 5) bloque += `\n\n[MODELO FINANCIERO EN EXCEL]\n${excelTexto}`;
-    bloques.push(bloque);
-  }
-  return bloques.join('\n\n').slice(0, 120000);
-}
+// 7.3 Extracción (LEER, R4): lo que recibe la IA sale de extraccion.ts.
 
 // --- 7.5 Verificación R1 (candado de citas) -------------------------------
 const norm = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').toLowerCase().trim();
@@ -154,7 +103,8 @@ export async function analizarBuffers(bpPdf: Buffer, modeloXlsx: Buffer, opts: O
 
   // El libro se abre UNA vez (cargarXlsx también abre los .xlsx con prefijo x:).
   const [pdf, wb] = await Promise.all([extraerPdf(bpPdf), abrirModelo(modeloXlsx)]);
-  const quick = quickScreen(pdf, wb);
+  // Se anota con qué extracción se hizo: un análisis con una anterior no se reutiliza.
+  const quick: QuickScreen = { ...quickScreen(pdf, wb), extraccion: VERSION_EXTRACCION };
 
   // Compuerta bloqueante → no se califica (§7.2).
   if (quick.compuertas_bloqueantes.length) {
@@ -162,8 +112,8 @@ export async function analizarBuffers(bpPdf: Buffer, modeloXlsx: Buffer, opts: O
   }
 
   const { data: traits } = await supabaseAdmin.from('criterio').select('id, nombre_en, fuente_ia').order('id');
-  const excelTexto = extraerExcelTexto(wb);
-  const paquetes = paquetesPorTrait(pdf.pages, (traits ?? []) as Trait[], excelTexto);
+  const excelTexto = excelParaIa(wb);
+  const paquetes = textoBpParaIa(pdf.pages, (traits ?? []) as TraitGuia[]);
 
   let resultado = await juzgarNormalizado(cerebro, quick, paquetes, excelTexto, undefined, opts);
   // 7.5 R1 + rehacer una vez los ítems no verificados.
@@ -215,10 +165,12 @@ export async function analizarProyecto(
       .eq('proyecto_plataforma_id', proyectoId).eq('estado', 'sugerencia')
       .eq('bp_pdf_hash', hashArchivo(bpPdf)).eq('modelo_xlsx_hash', hashArchivo(modeloXlsx))
       .order('creado_en', { ascending: false }).limit(1).maybeSingle();
-    // Y mismas reglas de compuertas: un análisis anterior a VERSION_QUICK_SCREEN
-    // pudo bloquearse por una compuerta falsa o guardar un balance mal calculado.
+    // Y mismas reglas: un análisis anterior a VERSION_QUICK_SCREEN pudo
+    // bloquearse por una compuerta falsa o guardar un balance mal calculado, y
+    // uno anterior a VERSION_EXTRACCION se juzgó sin los traits 5 y 6.
     if (vigente && (vigente as any).version_cerebro === (await cargarCerebro()).version
-      && (vigente as any).quick_screen?.version === VERSION_QUICK_SCREEN) {
+      && (vigente as any).quick_screen?.version === VERSION_QUICK_SCREEN
+      && (vigente as any).quick_screen?.extraccion === VERSION_EXTRACCION) {
       const v = vigente as any;
       return { analisis_id: v.id, quick: v.quick_screen, bloqueado: !v.resultado?.traits, reutilizado: true };
     }

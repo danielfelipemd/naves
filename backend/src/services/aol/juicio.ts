@@ -125,7 +125,7 @@ REGLAS INQUEBRANTABLES:
 RESULTADO DEL QUICK SCREEN (determinístico, ya computado — no lo recalcule):
 ${JSON.stringify(quick)}
 
-EXTRACTOS DEL BUSINESS PLAN POR TRAIT (con página de origen):
+BUSINESS PLAN (guía por trait y texto de cada página con su número):
 ${paquetes}
 
 EXTRACTOS DEL MODELO FINANCIERO (hoja!celda):
@@ -158,7 +158,7 @@ ${extractosExcel}`;
       }],
       tool_choice: forzado ? { type: 'tool', name: HERRAMIENTA } : { type: 'auto' },
       ...(forzado ? {} : { output_config: { effort: config.anthropic.aolEffort }, fallbacks: 'default' }),
-      // Los extractos (~57.000 tokens) van en un bloque cacheado: si R1 obliga
+      // Los extractos (~40.000 tokens) van en un bloque cacheado: si R1 obliga
       // a rehacer citas, el reintento los lee de caché (10 % del precio) en vez
       // de pagarlos completos otra vez. Lo variable (la lista de citas
       // rechazadas) va después, en otro bloque.
