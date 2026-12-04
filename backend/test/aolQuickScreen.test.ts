@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import {
-  quickScreen, revisarBalance, tieneTablaDeContenido, pdfTieneTexto, unirLetrasEspaciadas,
+  quickScreen, revisarBalance, tieneTablaDeContenido, tieneDeclaracionIa, pdfTieneTexto, unirLetrasEspaciadas,
   COMPUERTA_PDF_SIN_TEXTO, COMPUERTA_SIN_TDC, VERSION_QUICK_SCREEN,
 } from '../src/services/aol/quick-screen.js';
 
@@ -20,6 +20,17 @@ describe('tabla de contenido', () => {
   it('unir letras no estropea el texto normal', () => {
     assert.equal(unirLetrasEspaciadas('Í N D I C E general'), 'ÍNDICE general');
     assert.equal(unirLetrasEspaciadas('El mercado de la región'), 'El mercado de la región');
+  });
+});
+
+describe('declaración de uso de IA', () => {
+  it('con y sin «de» (Platea: «DECLARACIÓN USO INTELIGENCIA ARTIFICIAL (IA)»)', () => {
+    for (const t of ['10.1 DECLARACIÓN USO INTELIGENCIA ARTIFICIAL (IA)', 'Declaración de uso de IA', 'declaracion de uso de la inteligencia artificial', 'Declaración del uso de IA', 'D E C L A R A C I Ó N  D E  U S O  D E  I A']) {
+      assert.equal(tieneDeclaracionIa(`${relleno}\n${t}\n${relleno}`), true, t);
+    }
+  });
+  it('mencionar la IA no es declararla (Fondo Centenario), y otra declaración tampoco', () => {
+    assert.equal(tieneDeclaracionIa(`${relleno} se apoyó en la IA para la modelación demográfica. declaración anual de conflictos de interés`), false);
   });
 });
 

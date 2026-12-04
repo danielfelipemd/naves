@@ -76,7 +76,9 @@ export function pdfTieneTexto(paginas: number, pages: PaginaPdf[]): boolean {
 }
 
 const RE_TDC = /tabla\s*de\s*contenidos?|contenido|[íi]ndice|table\s*of\s*contents/i;
-const RE_DECLARACION_IA = /declaraci[oó]n\s*de\s*uso\s*de\s*(la\s*)?(ia|inteligencia\s*artificial)/i;
+// «de» opcional en los dos sitios: Platea (INT 24-26) tituló «DECLARACIÓN USO
+// INTELIGENCIA ARTIFICIAL (IA)» y la regla anterior no la encontraba (1 de 35).
+const RE_DECLARACION_IA = /declaraci[oó]n\s*(del?\s*)?(el\s*)?uso\s*(de\s*)?(la\s*)?(ia|inteligencia\s*artificial)/i;
 
 /** Busca la tabla de contenido al principio del documento (primeras 5 páginas o 6.000 caracteres). */
 export function tieneTablaDeContenido(textoCompleto: string, pages: PaginaPdf[]): boolean {

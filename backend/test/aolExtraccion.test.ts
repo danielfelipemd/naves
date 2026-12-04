@@ -83,16 +83,46 @@ describe('excelParaIa', () => {
     assert.match(t, /Flujo de caja!A2=3\.5/);
   });
 
-  it('una hoja enorme se recorta por filas y lo dice; las demás siguen llegando', () => {
+  it('una hoja más grande que el tope total se recorta y lo dice; las demás siguen llegando', () => {
     const wb = libro([
-      ['Supuestos', (ws) => { for (let i = 1; i <= 140; i++) ws.getCell(`A${i}`).value = 'y'.repeat(200); }],
+      ['Supuestos', (ws) => { for (let i = 1; i <= 600; i++) ws.getCell(`A${i}`).value = 'y'.repeat(200); }],
       ['Balance', (ws) => { ws.getCell('A1').value = 'Total activo'; ws.getCell('B1').value = 10; }],
     ]);
     const t = excelParaIa(wb);
     assert.match(t, /--- Hoja Supuestos \(recortada por tamaño/);
     assert.match(t, /Balance!A1=Total activo/);
-    const bloque = t.slice(t.indexOf('--- Hoja Supuestos'));
-    assert.ok(bloque.length < MAX_EXCEL_POR_HOJA + 500);
+    assert.ok(t.length <= MAX_EXCEL, String(t.length));
+  });
+
+  it('en la primera vuelta cada hoja tiene su tope, para que lleguen varias', () => {
+    const grande = (ws: ExcelJS.Worksheet) => { for (let i = 1; i <= 140; i++) ws.getCell(`A${i}`).value = 'y'.repeat(200); };
+    const wb = libro([['Balance', grande], ['PyG', grande], ['Flujo de caja', grande], ['Indicadores', grande], ['Supuestos', grande]]);
+    const t = excelParaIa(wb);
+    for (const h of ['Balance', 'PyG', 'Flujo de caja', 'Indicadores', 'Supuestos']) assert.match(t, new RegExp(`--- Hoja ${h}`), h);
+    assert.ok(t.length <= MAX_EXCEL, String(t.length));
+  });
+
+  it('el modelo base va antes que las sensibilidades; los costos e ingresos, antes que los supuestos (Silver Living, Lusatech)', () => {
+    const wb = libro(['Sensibilidad_TRM', 'Supuestos', 'Modelo_Conservador', 'Modelo_Base', 'Costos', 'Ingresos_software', 'Modelo_Optimista', 'Portada', 'FCL', '20.Punto de Equilibrio']
+      .map((h) => [h, (ws: ExcelJS.Worksheet) => { ws.getCell('A1').value = h; }] as [string, (ws: ExcelJS.Worksheet) => void]));
+    const t = excelParaIa(wb);
+    const pos = (h: string) => t.indexOf(`--- Hoja ${h} ---`);
+    assert.ok(pos('FCL') < pos('Modelo_Base'), 'FCL es flujo de caja');
+    assert.ok(pos('20.Punto de Equilibrio') < pos('Modelo_Base'));
+    assert.ok(pos('Modelo_Base') < pos('Sensibilidad_TRM'));
+    assert.ok(pos('Modelo_Base') < pos('Modelo_Conservador'), 'la variante va con los escenarios');
+    for (const h of ['Costos', 'Ingresos_software']) assert.ok(pos(h) > pos('Sensibilidad_TRM') && pos(h) < pos('Supuestos'), h);
+    assert.ok(pos('Supuestos') < pos('Portada'));
+  });
+
+  it('si sobra espacio, una hoja recortada se amplía (Platea: «Evaluación»), sin pasar del tope total', () => {
+    const wb = libro([
+      ['Evaluación', (ws) => { for (let i = 1; i <= 300; i++) { ws.getCell(`A${i}`).value = `Fila ${i} de la evaluación`; ws.getCell(`B${i}`).value = 'v'.repeat(60); } }],
+      ['Portada', (ws) => { ws.getCell('A1').value = 'Modelo'; }],
+    ]);
+    const t = excelParaIa(wb);
+    assert.match(t, /Evaluación!A200=Fila 200 de la evaluación/);
+    assert.ok(t.length <= MAX_EXCEL + 500, String(t.length));
   });
 
   it('respeta el tope total y nombra las hojas que no cupieron', () => {
