@@ -33,3 +33,10 @@ export function elegirCohorte(activas: Array<{ id: string }>, pedida?: string | 
   if (recordada && ids.includes(recordada)) return recordada;
   return ids[0] ?? '';
 }
+
+/** Nombre del archivo del PDF de un acta: «acta-116-Fernando-Tannus.pdf». */
+export function nombrePdfActa(id: number | string, participante?: string | null): string {
+  const limpio = (participante ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return `acta-${id}${limpio ? `-${limpio}` : ''}.pdf`;
+}

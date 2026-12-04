@@ -1,6 +1,7 @@
 import PDFDocument from 'pdfkit';
 import fs from 'node:fs';
 import path from 'node:path';
+import { verificarCadena } from './firma.js';
 
 // =====================================================================
 // PDF del Acta de Entrega de Trabajo de Grado (Formato MBA · Versión 3).
@@ -107,7 +108,8 @@ function fmtFechaHora(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' });
+  // El servidor corre en UTC: sin zona, la hora de la firma salía 5 h adelantada.
+  return d.toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' });
 }
 
 function nombreJurado(j: { nombre?: string } | string): string {
@@ -175,13 +177,14 @@ function marcaFirma(doc: PDFKit.PDFDocument, f: FirmaActa | undefined, yRef: num
     .text(txt, MARGEN, yRef, { width: anchoUtil, align: 'right' });
 }
 
+interface Firmante { nombre: string | null; cargo: string | null; firma?: FirmaActa }
+
 /**
- * Pinta el acta en la página actual. Compartido por el PDF individual y por el
- * lote: así el documento que firma el profesor y el que imprime la asistente
- * son exactamente el mismo.
+ * Quiénes firman esta acta, en el orden del formato, con su firma si ya la
+ * hay. Lo usan el bloque de firmas, el sello de la primera hoja y el
+ * certificado: así los tres cuentan lo mismo.
  */
-function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
-  const ancho = doc.page.width - MARGEN * 2;
+function firmantesDelActa(a: ActaPdfData): Firmante[] {
   const firmaDe = (...roles: string[]) =>
     a.firmas?.find((f) => roles.some((r) => (f.rol ?? '').toLowerCase().includes(r)));
 
@@ -196,6 +199,55 @@ function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
     a.firmas?.find((f) => (f.rol ?? '').toLowerCase().includes('jurado')
       && (f.nombre ?? '').trim().toLocaleLowerCase('es') === nombre.trim().toLocaleLowerCase('es'));
 
+  const lista: Firmante[] = [
+    { nombre: a.nombre_participante, cargo: 'Participante · autor del trabajo de grado', firma: firmaDe('participante') },
+  ];
+  if (a.modalidad === 'business_plan') {
+    lista.push({ nombre: a.director_nombre, cargo: 'Profesor NAVES', firma: firmaDe('profesor') });
+  } else {
+    lista.push({ nombre: a.director_nombre, cargo: 'Director del proyecto', firma: firmaDe('director de proyecto', 'director_proyecto') });
+    (a.jurados ?? []).forEach((j, i) => {
+      const n = nombreJurado(j);
+      lista.push({ nombre: n, cargo: `Jurado ${i + 1}`, firma: firmaDeJurado(n) });
+    });
+  }
+  lista.push({ nombre: a.director_mba_nombre, cargo: a.director_mba_cargo || 'Director de Cohorte', firma: firmaDe('director mba', 'director_mba') });
+  return lista;
+}
+
+/**
+ * Sello de firma electrónica en la esquina superior derecha de la primera
+ * hoja (Daniel, 04/12/2026: «que diga que tiene las firmas electrónicas»).
+ * Quien recibe el PDF ve de entrada si está completo, sin ir al certificado.
+ */
+function selloFirmaElectronica(doc: PDFKit.PDFDocument, a: ActaPdfData) {
+  if (a.estado === 'anulada') return;
+  const firmantes = firmantesDelActa(a);
+  const firmadas = firmantes.filter((f) => f.firma?.estado === 'firmada').length;
+  if (!firmadas) return;
+  const completa = firmadas === firmantes.length;
+  const color = completa ? '#15803d' : '#b45309';
+  const anchoS = 128;
+  const x = doc.page.width - MARGEN - anchoS;
+  const y = 24;
+  doc.save();
+  doc.roundedRect(x, y, anchoS, 38, 3).lineWidth(1).fillAndStroke(completa ? '#f0fdf4' : '#fffbeb', color);
+  doc.fillColor(color).font('Helvetica-Bold').fontSize(7)
+    .text(completa ? 'FIRMADA ELECTRÓNICAMENTE' : 'FIRMA ELECTRÓNICA EN CURSO', x, y + 6, { width: anchoS, align: 'center', characterSpacing: 0.4 });
+  doc.font('Helvetica').fontSize(6.5)
+    .text(`${firmadas} de ${firmantes.length} firmas · Ley 527 de 1999`, x, y + 16, { width: anchoS, align: 'center' });
+  doc.text('Certificado en la última página', x, y + 25, { width: anchoS, align: 'center' });
+  doc.restore();
+}
+
+/**
+ * Pinta el acta en la página actual. Compartido por el PDF individual y por el
+ * lote: así el documento que firma el profesor y el que imprime la asistente
+ * son exactamente el mismo.
+ */
+function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
+  const ancho = doc.page.width - MARGEN * 2;
+
   // --- Encabezado institucional -------------------------------------
   const img = logo();
   if (img) {
@@ -208,7 +260,8 @@ function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
     .text('Universidad de La Sabana', xTexto, doc.y + 1);
   doc.fillColor(GRIS).font('Helvetica').fontSize(6.5)
     .text('Proceso Ejecución de Programas · Formato de Acta Proyecto de Grado MBA · Versión 3',
-      xTexto, doc.y + 1);
+      xTexto, doc.y + 1, { width: doc.page.width - MARGEN - 136 - xTexto });
+  selloFirmaElectronica(doc, a);
 
   doc.moveTo(MARGEN, 68).lineTo(doc.page.width - MARGEN, 68).strokeColor(ROJO).lineWidth(2).stroke();
 
@@ -302,19 +355,7 @@ function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
 
   // --- Firmas ---------------------------------------------------------
   // Van al pie, como en el formato en papel: es lo último que se completa.
-  const firmasEnActa: Array<[string, string | null, string | null, FirmaActa | undefined]> = [
-    ['participante', a.nombre_participante, 'Participante · autor del trabajo de grado', firmaDe('participante')],
-  ];
-  if (a.modalidad === 'business_plan') {
-    firmasEnActa.push(['profesor', a.director_nombre, 'Profesor NAVES', firmaDe('profesor')]);
-  } else {
-    firmasEnActa.push(['director_proyecto', a.director_nombre, 'Director del proyecto', firmaDe('director de proyecto', 'director_proyecto')]);
-    (a.jurados ?? []).forEach((j, i) => {
-      const n = nombreJurado(j);
-      firmasEnActa.push([`jurado_${i}`, n, `Jurado ${i + 1}`, firmaDeJurado(n)]);
-    });
-  }
-  firmasEnActa.push(['director_mba', a.director_mba_nombre, a.director_mba_cargo || 'Director de Cohorte', firmaDe('director mba', 'director_mba')]);
+  const firmasEnActa = firmantesDelActa(a);
 
   // Las firmas siguen al contenido en vez de anclarse al pie: empujarlas abajo
   // dejaba media hoja en blanco en las actas cortas (Business Plan).
@@ -324,12 +365,12 @@ function pintarActa(doc: PDFKit.PDFDocument, a: ActaPdfData) {
   const anchoF = (ancho - 24) / 2;
   for (let i = 0; i < firmasEnActa.length; i += 2) {
     const yFila = doc.y;
-    const [, n1, c1, f1] = firmasEnActa[i];
+    const { nombre: n1, cargo: c1, firma: f1 } = firmasEnActa[i];
     bloqueFirma(doc, MARGEN, anchoF, n1, c1, f1);
     const yTras1 = doc.y;
     if (firmasEnActa[i + 1]) {
       doc.y = yFila;
-      const [, n2, c2, f2] = firmasEnActa[i + 1];
+      const { nombre: n2, cargo: c2, firma: f2 } = firmasEnActa[i + 1];
       bloqueFirma(doc, MARGEN + anchoF + 24, anchoF, n2, c2, f2);
     }
     doc.y = Math.max(yTras1, doc.y) + 12;
@@ -365,6 +406,33 @@ export function buildActaPDF(a: ActaPdfData): Promise<Buffer> {
             + 'Cada firma incorpora el código de la anterior: alterar cualquiera rompe la cadena y el sistema lo detecta.',
           MARGEN, doc.y, { width: ancho, align: 'justify' });
       doc.y += 10;
+
+      // Integridad comprobada al generar este PDF, no copiada de otro lado.
+      const v = verificarCadena(a.id, a.firmas ?? []);
+      const firmantes = firmantesDelActa(a);
+      const pendientes = firmantes.filter((f) => f.firma?.estado !== 'firmada');
+      const anchoT = ancho - 20;
+      const t1 = v.valida
+        ? `Integridad verificada: las ${v.firmas_verificadas} firmas electrónicas están intactas.`
+        : `Atención: la cadena de firmas no se pudo verificar (${v.rota_en?.motivo ?? 'motivo desconocido'}).`;
+      const t2 = `${conFirma.length} de ${firmantes.length} firmas · verificado el ${fmtFechaHora(new Date().toISOString())}`;
+      const t3 = pendientes.length
+        ? `Pendiente${pendientes.length === 1 ? '' : 's'} de firma: ${pendientes.map((f) => `${f.nombre ?? '—'} (${f.cargo ?? ''})`).join(' · ')}`
+        : '';
+      // Se mide antes de pintar: la caja va debajo del texto y debe abarcarlo.
+      doc.font('Helvetica-Bold').fontSize(8);
+      let alto = 14 + doc.heightOfString(t1, { width: anchoT });
+      doc.font('Helvetica').fontSize(7);
+      alto += 2 + doc.heightOfString(t2, { width: anchoT });
+      if (t3) alto += 2 + doc.heightOfString(t3, { width: anchoT });
+      const yV = doc.y;
+      const colorV = v.valida ? '#15803d' : ROJO;
+      doc.roundedRect(MARGEN, yV, ancho, alto, 3).lineWidth(0.75)
+        .fillAndStroke(v.valida ? '#f0fdf4' : '#fef2f2', colorV);
+      doc.fillColor(colorV).font('Helvetica-Bold').fontSize(8).text(t1, MARGEN + 10, yV + 7, { width: anchoT });
+      doc.font('Helvetica').fontSize(7).text(t2, MARGEN + 10, doc.y + 2, { width: anchoT });
+      if (t3) doc.fillColor('#b45309').text(t3, MARGEN + 10, doc.y + 2, { width: anchoT });
+      doc.y = yV + alto + 12;
 
       for (const f of conFirma) {
         if (doc.y > doc.page.height - 110) doc.addPage();
@@ -425,7 +493,7 @@ export function buildLoteActasPDF(actas: ActaPdfData[]): Promise<Buffer> {
         MARGEN, doc.y, { width: ancho, align: 'center' });
     doc.y += 4;
     doc.fillColor(GRIS).font('Helvetica').fontSize(8)
-      .text(`Generado el ${new Date().toLocaleString('es-CO', { dateStyle: 'long', timeStyle: 'short' })}`,
+      .text(`Generado el ${new Date().toLocaleString('es-CO', { dateStyle: 'long', timeStyle: 'short', timeZone: 'America/Bogota' })}`,
         MARGEN, doc.y, { width: ancho, align: 'center' });
 
     doc.y += 24;

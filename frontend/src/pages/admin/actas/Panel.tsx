@@ -7,6 +7,7 @@ import { formatBackendError } from '../../../lib/errors';
 import { ThOrden, useOrdenTabla } from '../../../lib/useOrdenTabla';
 import CopiasFirmadas from './CopiasFirmadas';
 import { CopiarEnlace } from '../../../components/inalde/CopiarEnlace';
+import { EnlacePdfActa } from '../../../components/inalde/DescargarPdfActa';
 
 // Actas de Grado — panel administrativo (dentro de /admin, sin Header propio).
 // Una acta por participante (Formato Acta Proyecto de Grado MBA v3). El panel
@@ -657,6 +658,7 @@ export default function ActasPanel() {
                                 Anular
                               </button>
                             )}
+                            {a.estado !== 'faltan_datos' && <EnlacePdfActa id={a.id} participante={a.nombre_participante} className="mr-3" />}
                             <Link to={`/admin/actas/${a.id}`} className="text-[10px] uppercase tracking-wider font-semibold text-inalde-red hover:text-inalde-red-hover">{a.estado === 'faltan_datos' ? 'Completar →' : 'Ver acta →'}</Link>
                           </td>
                         </tr>

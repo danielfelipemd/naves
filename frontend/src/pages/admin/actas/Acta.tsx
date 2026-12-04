@@ -4,6 +4,7 @@ import { api } from '../../../lib/api';
 import { formatBackendError } from '../../../lib/errors';
 import { confirmar } from '../../../components/inalde/Dialogos';
 import { CopiarEnlace } from '../../../components/inalde/CopiarEnlace';
+import { descargarPdfActa } from '../../../components/inalde/DescargarPdfActa';
 
 // Actas de Grado — vista fiel del Acta v3 (dentro de /admin, sin Header propio).
 // Renderiza el Formato de Acta Proyecto de Grado MBA (versión 3) con la cadena de
@@ -360,6 +361,19 @@ export default function Acta() {
     }
   }
 
+  // PDF de ESTA acta con sus firmas electrónicas y la hoja de certificado
+  // (Daniel, 04/12/2026). Lo arma el servidor, igual al que se archiva.
+  const [bajandoPdf, setBajandoPdf] = useState(false);
+  async function descargarPdf() {
+    if (!id || !acta) return;
+    setBajandoPdf(true); setErr('');
+    try {
+      await descargarPdfActa(acta.id, acta.nombre_participante);
+    } catch (e) {
+      setErr(formatBackendError(e));
+    } finally { setBajandoPdf(false); }
+  }
+
   // Enlaces de firma SIN mandar correo, para pasarlos por WhatsApp u otro medio
   // cuando alguien dice que no le llegó (Daniel, 04/12/2026). Los enlaces que ya
   // se mandaron por correo siguen sirviendo.
@@ -460,11 +474,16 @@ export default function Acta() {
       {okMsg && <div className="mb-6 rounded border-l-4 border-green-600 bg-green-50 px-4 py-3 text-sm text-green-800">{okMsg}</div>}
 
       {/* Acciones del super admin sobre ESTA acta */}
-      {!cerrada && (
-        <div className="max-w-3xl mx-auto mb-6 flex flex-wrap gap-3">
+      <div className="max-w-3xl mx-auto mb-6 flex flex-wrap gap-3">
+          {/* El PDF sale en cualquier estado, también archivada o anulada (con su marca). */}
+          <button type="button" className="btn-inalde-secondary" onClick={() => { void descargarPdf(); }} disabled={bajandoPdf}>
+            {bajandoPdf ? 'Preparando PDF…' : '📄 Descargar PDF con firmas'}
+          </button>
+          {!cerrada && (
           <button type="button" className="btn-inalde-secondary" onClick={() => setEditando((v) => !v)} disabled={!!accion}>
             {editando ? 'Cerrar edición' : '✏️ Editar datos'}
           </button>
+          )}
           {acta.estado === 'faltan_datos' && (
             <button type="button" className="btn-inalde-secondary" onClick={() => { void generarAhora(); }} disabled={!!accion}>
               {accion === 'generar' ? 'Generando…' : 'Generar ahora'}
@@ -487,8 +506,7 @@ export default function Acta() {
               {accion === 'enlaces' ? 'Creando…' : '🔗 Copiar enlaces de firma (sin correo)'}
             </button>
           )}
-        </div>
-      )}
+      </div>
 
       {enlaces && enlaces.length > 0 && (
         <div className="card-inalde p-4 max-w-3xl mx-auto mb-6 space-y-1">
