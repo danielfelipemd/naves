@@ -6,6 +6,7 @@ import { api } from '../../../lib/api';
 import { formatBackendError } from '../../../lib/errors';
 import { ThOrden, useOrdenTabla } from '../../../lib/useOrdenTabla';
 import CopiasFirmadas from './CopiasFirmadas';
+import { CopiarEnlace } from '../../../components/inalde/CopiarEnlace';
 
 // Actas de Grado — panel administrativo (dentro de /admin, sin Header propio).
 // Una acta por participante (Formato Acta Proyecto de Grado MBA v3). El panel
@@ -539,14 +540,17 @@ export default function ActasPanel() {
                     return `${ok} correo${ok === 1 ? '' : 's'} enviado${ok === 1 ? '' : 's'}${mal ? ` · ${mal} fallaron` : ''}`;
                   })()}
                 </p>
-                <div className="space-y-1 max-h-[160px] overflow-auto">
+                <div className="space-y-1 max-h-[260px] overflow-auto">
                   {resultadoEnlaces.map((e, i) => (
                     <div key={i} className="text-xs flex items-baseline justify-between gap-2">
                       <span className="truncate">
                         <strong>{e.nombre}</strong> <span className="text-inalde-gray">· {e.actas} acta{e.actas === 1 ? '' : 's'}</span>
                       </span>
-                      <span className={`whitespace-nowrap ${e.correo === 'enviado' ? 'text-green-700' : 'text-inalde-red'}`}>
-                        {e.correo === 'enviado' ? '✓ enviado' : (e.email ? 'no enviado' : 'sin correo')}
+                      <span className="inline-flex items-baseline gap-3">
+                        <span className={`whitespace-nowrap ${e.correo === 'enviado' ? 'text-green-700' : 'text-inalde-red'}`}>
+                          {e.correo === 'enviado' ? '✓ enviado' : (e.email ? 'no enviado' : 'sin correo')}
+                        </span>
+                        {e.enlace && <CopiarEnlace enlace={e.enlace} />}
                       </span>
                     </div>
                   ))}

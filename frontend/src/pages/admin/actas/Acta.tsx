@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../../../lib/api';
 import { formatBackendError } from '../../../lib/errors';
 import { confirmar } from '../../../components/inalde/Dialogos';
+import { CopiarEnlace } from '../../../components/inalde/CopiarEnlace';
 
 // Actas de Grado — vista fiel del Acta v3 (dentro de /admin, sin Header propio).
 // Renderiza el Formato de Acta Proyecto de Grado MBA (versión 3) con la cadena de
@@ -258,8 +259,10 @@ export default function Acta() {
   const [guardandoObs, setGuardandoObs] = useState(false);
   const [guardandoNota, setGuardandoNota] = useState(false);
   const [editando, setEditando] = useState(false);
-  const [accion, setAccion] = useState<'' | 'generar' | 'enviar'>('');
+  const [accion, setAccion] = useState<'' | 'generar' | 'enviar' | 'enlaces'>('');
   const [enlaces, setEnlaces] = useState<any[] | null>(null);
+  // Los enlaces de la lista se crearon sin correo («Copiar enlaces de firma»).
+  const [sinCorreo, setSinCorreo] = useState(false);
 
   const cargar = useCallback(async () => {
     if (!id) return;
@@ -357,6 +360,27 @@ export default function Acta() {
     }
   }
 
+  // Enlaces de firma SIN mandar correo, para pasarlos por WhatsApp u otro medio
+  // cuando alguien dice que no le llegó (Daniel, 04/12/2026). Los enlaces que ya
+  // se mandaron por correo siguen sirviendo.
+  async function obtenerEnlaces() {
+    if (!id || !acta) return;
+    setAccion('enlaces'); setErr(''); setOkMsg(''); setEnlaces(null);
+    try {
+      const r = await api.post(`/actas/${id}/enviar`, { enviar_correo: false });
+      const lista = (r.data as any)?.enlaces ?? [];
+      setSinCorreo(true);
+      setEnlaces(lista);
+      if (lista.length) setOkMsg(`${lista.length} enlace${lista.length === 1 ? '' : 's'} de firma listo${lista.length === 1 ? '' : 's'}. No se envió ningún correo: usa «🔗 Copiar enlace» al lado de cada firmante.`);
+      else setOkMsg('No hay firmantes pendientes en este paso: no se creó ningún enlace.');
+    } catch (e) {
+      setErr(formatBackendError(e));
+    } finally {
+      setAccion('');
+      await cargar();
+    }
+  }
+
   // soloParticipante: el correo va SOLO al participante (y a los demás autores
   // del proyecto), no al director ni a los jurados. Lo pidió Daniel el
   // 03/12/2026 para las actas de Caso cuyos jurados firmaron en papel.
@@ -375,7 +399,7 @@ export default function Acta() {
         : 'Se enviará a cada autor del proyecto y a cada firmante pendiente (profesor o director y jurados) un correo con su enlace para revisar y firmar.',
       aceptar: 'Enviar',
     }))) return;
-    setAccion('enviar'); setErr(''); setOkMsg(''); setEnlaces(null);
+    setAccion('enviar'); setErr(''); setOkMsg(''); setEnlaces(null); setSinCorreo(false);
     try {
       const r = await api.post(`/actas/${id}/enviar`, soloParticipante ? { roles: ['participante'] } : {});
       const lista = (r.data as any)?.enlaces ?? [];
@@ -458,16 +482,30 @@ export default function Acta() {
               {accion === 'enviar' ? 'Enviando…' : '✉️ Enviar correo solo a los participantes'}
             </button>
           )}
+          {puedeEnviar && (
+            <button type="button" className="btn-inalde-secondary" onClick={() => { void obtenerEnlaces(); }} disabled={!!accion}>
+              {accion === 'enlaces' ? 'Creando…' : '🔗 Copiar enlaces de firma (sin correo)'}
+            </button>
+          )}
         </div>
       )}
 
       {enlaces && enlaces.length > 0 && (
-        <div className="card-inalde p-4 max-w-3xl mx-auto mb-6">
+        <div className="card-inalde p-4 max-w-3xl mx-auto mb-6 space-y-1">
+          <p className="text-[11px] text-inalde-gray mb-2">
+            «Copiar enlace» copia el mismo enlace del correo, para mandarlo por WhatsApp u otro medio si a alguien no le llegó.
+            Es personal: solo sirve para las actas de esa persona.
+          </p>
           {enlaces.map((e, i) => (
             <div key={i} className="text-xs flex items-baseline justify-between gap-2">
               <span className="truncate"><strong>{e.nombre}</strong> <span className="text-inalde-gray">· {e.rol}</span></span>
-              <span className={`whitespace-nowrap ${e.correo === 'enviado' ? 'text-green-700' : 'text-inalde-red'}`}>
-                {e.correo === 'enviado' ? '✓ correo enviado' : (e.email ? `no enviado (${e.correo ?? 'error'})` : 'sin correo: ponlo en «Editar datos»')}
+              <span className="inline-flex items-baseline gap-3">
+                <span className={`whitespace-nowrap ${e.correo === 'enviado' ? 'text-green-700' : e.correo == null && sinCorreo ? 'text-inalde-gray' : 'text-inalde-red'}`}>
+                  {e.correo === 'enviado' ? '✓ correo enviado'
+                    : e.correo == null && sinCorreo ? 'enlace listo, sin correo'
+                    : (e.email ? `no enviado (${e.correo ?? 'error'})` : 'sin correo: ponlo en «Editar datos»')}
+                </span>
+                {e.enlace && <CopiarEnlace enlace={e.enlace} />}
               </span>
             </div>
           ))}
