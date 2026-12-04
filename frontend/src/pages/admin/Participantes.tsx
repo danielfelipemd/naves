@@ -251,6 +251,13 @@ export default function Participantes() {
             </li>
             <li><strong>Cédula</strong>: <code className="bg-inalde-gray-bg px-1 rounded">Cedula</code>, <code className="bg-inalde-gray-bg px-1 rounded">CC</code>, <code className="bg-inalde-gray-bg px-1 rounded">Documento</code>, <code className="bg-inalde-gray-bg px-1 rounded">DNI</code>, <code className="bg-inalde-gray-bg px-1 rounded">Identificación</code>.</li>
             <li><strong>Email</strong>: <code className="bg-inalde-gray-bg px-1 rounded">Email</code>, <code className="bg-inalde-gray-bg px-1 rounded">Correo</code>, <code className="bg-inalde-gray-bg px-1 rounded">Correo electrónico</code>.</li>
+            <li>
+              <strong>Para el CvLAC</strong> (opcionales): <code className="bg-inalde-gray-bg px-1 rounded">Nombres</code>,{' '}
+              <code className="bg-inalde-gray-bg px-1 rounded">Primer apellido</code>, <code className="bg-inalde-gray-bg px-1 rounded">Segundo apellido</code>,{' '}
+              <code className="bg-inalde-gray-bg px-1 rounded">Nacionalidad</code>, <code className="bg-inalde-gray-bg px-1 rounded">País de nacimiento</code>,{' '}
+              <code className="bg-inalde-gray-bg px-1 rounded">Tipo de identificación</code>.
+              Puedes volver a cargar el Excel de una cohorte ya creada para completarlos: no cambia claves ni el estado de nadie.
+            </li>
           </ul>
 
           <div className="grid sm:grid-cols-2 gap-4 max-w-2xl">

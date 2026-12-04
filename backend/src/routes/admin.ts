@@ -17,6 +17,7 @@ import { programacionPublicadaAt } from '../services/escaleta.js';
 import { normalizarAsistentes } from '../services/actas/copia-firmadas.js';
 import { copyPerfilParticipanteAMiembro } from './equipos.js';
 import { config } from '../config.js';
+import { excelCvlacCohorte, separarApellidos } from '../services/cvlac.js';
 import {
   uploadTrabajoGradoFile,
   uploadAssetNaves,
@@ -111,8 +112,17 @@ const LAST_NAME_KEYS = new Set(['apellido', 'apellidos', 'last_name', 'lastname'
 const CEDULA_KEYS = new Set([
   'cedula', 'cc', 'documento', 'numero_documento', 'no_documento',
   'numero_de_documento', 'identificacion', 'id', 'dni', 'nuip', 'cedula_ciudadania',
+  'numero_de_identificacion', 'numero_identificacion', 'no_identificacion', 'documento_de_identidad',
 ]);
 const EMAIL_KEYS = new Set(['email', 'correo', 'correo_electronico', 'e_mail', 'mail']);
+// Datos para el CvLAC (sql/68), opcionales en el Excel de alta de participantes.
+const PRIMER_APELLIDO_KEYS = new Set(['primer_apellido', 'apellido_1', 'apellido1', '1er_apellido']);
+const SEGUNDO_APELLIDO_KEYS = new Set(['segundo_apellido', 'apellido_2', 'apellido2', '2do_apellido']);
+const NACIONALIDAD_KEYS = new Set(['nacionalidad']);
+const PAIS_NACIMIENTO_KEYS = new Set(['pais_de_nacimiento', 'pais_nacimiento', 'pais_natal', 'lugar_de_nacimiento_pais']);
+const TIPO_ID_KEYS = new Set([
+  'tipo_de_identificacion', 'tipo_identificacion', 'tipo_de_documento', 'tipo_documento', 'tipo_doc', 'tipo_id',
+]);
 const PASSWORD_KEYS = new Set(['clave', 'contrasena', 'contrasenia', 'password', 'clave_inicial', 'clave_temporal']);
 const BOOKING_KEYS = new Set(['booking_url', 'booking', 'agenda', 'calendly', 'url_agenda']);
 const SUPERADMIN_KEYS = new Set(['admin', 'es_admin', 'administrador', 'es_administrador', 'super_admin']);
@@ -186,8 +196,13 @@ router.post('/participantes/cargar-excel', upload.single('file'), async (req: Au
   const lastCol  = findCol(header, LAST_NAME_KEYS);
   const cedulaCol = findCol(header, CEDULA_KEYS);
   const emailCol  = findCol(header, EMAIL_KEYS);
+  const primerApCol  = findCol(header, PRIMER_APELLIDO_KEYS);
+  const segundoApCol = findCol(header, SEGUNDO_APELLIDO_KEYS);
+  const nacionalidadCol = findCol(header, NACIONALIDAD_KEYS);
+  const paisNacCol = findCol(header, PAIS_NACIMIENTO_KEYS);
+  const tipoIdCol  = findCol(header, TIPO_ID_KEYS);
 
-  if (fullCol < 0 && firstCol < 0 && lastCol < 0) {
+  if (fullCol < 0 && firstCol < 0 && lastCol < 0 && primerApCol < 0) {
     return res.status(400).json({
       error: 'MISSING_COLUMN', column: 'nombre',
       detail: 'No encontré una columna de nombre. Acepto "Nombre completo" o las dos columnas "Nombre" y "Apellido".',
@@ -231,17 +246,37 @@ router.post('/participantes/cargar-excel', upload.single('file'), async (req: Au
   for (let r = 2; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
     try {
+      // Nombres y apellidos por separado (para el CvLAC): «Nombres» + «Primer
+      // apellido» / «Segundo apellido», o «Nombres» + «Apellidos».
+      const first = cellStr(row, firstCol);
+      let primerAp = cellStr(row, primerApCol);
+      let segundoAp = cellStr(row, segundoApCol);
+      const apellidos = cellStr(row, lastCol);
+      if (!primerAp && apellidos) {
+        const s = separarApellidos(apellidos);
+        primerAp = s.primer;
+        if (!segundoAp) segundoAp = s.segundo;
+      }
       let nombre: string;
       if (fullCol > 0) {
         nombre = cellStr(row, fullCol);
       } else {
-        const first = cellStr(row, firstCol);
-        const last  = cellStr(row, lastCol);
+        const last = apellidos || [primerAp, segundoAp].filter(Boolean).join(' ');
         nombre = [first, last].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
       }
       const cedula = cellStr(row, cedulaCol).replace(/[\s.\-]/g, '');
       const email = cellStr(row, emailCol).toLowerCase();
       if (!nombre || !cedula || !email) continue;
+      // Solo lo que venga lleno: recargar un Excel sin estas columnas no borra
+      // lo que ya estaba.
+      const datosCvlac: Record<string, string> = {};
+      const poner = (k: string, v: string) => { const t = v.replace(/\s+/g, ' ').trim(); if (t) datosCvlac[k] = t; };
+      if (first && (primerAp || apellidos)) poner('nombres', first);
+      poner('primer_apellido', primerAp);
+      poner('segundo_apellido', segundoAp);
+      poner('nacionalidad', cellStr(row, nacionalidadCol));
+      poner('pais_nacimiento', cellStr(row, paisNacCol));
+      poner('tipo_identificacion', cellStr(row, tipoIdCol));
 
       const synth = syntheticEmailFromCedula(cedula);
 
@@ -288,6 +323,12 @@ router.post('/participantes/cargar-excel', upload.single('file'), async (req: Au
       // auth_user_id solo se manda si se conoce: mandar null sobre una fila que
       // ya existía la desconectaba de su cuenta y el participante no podía
       // entrar, sin que nadie se enterara.
+      // Recargar el Excel (p. ej. para completar los datos del CvLAC) no debe
+      // devolver a «pendiente de activación» a quien ya activó su cuenta: el
+      // estado solo se pone al crear la fila.
+      const { data: yaEstaba } = await supabaseAdmin
+        .from('participantes_lista').select('id')
+        .eq('cohorte_id', cohorteId).eq('cedula_hash', sha256Hex(cedula)).maybeSingle();
       const { data: pRow, error: errRow } = await supabaseAdmin
         .from('participantes_lista')
         .upsert({
@@ -298,7 +339,8 @@ router.post('/participantes/cargar-excel', upload.single('file'), async (req: Au
           cedula_hash: sha256Hex(cedula),
           email_encriptado: encryptPII(email),
           email_hash: sha256Hex(email),
-          estado: 'pendiente_activacion',
+          ...(yaEstaba ? {} : { estado: 'pendiente_activacion' }),
+          ...datosCvlac,
         }, { onConflict: 'cohorte_id,cedula_hash' })
         .select('id').single();
       if (errRow || !pRow) {
@@ -617,6 +659,24 @@ router.get('/cohortes/:id/plantilla', async (req, res) => {
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(Buffer.from(buf));
+});
+
+// === GET /api/admin/cohortes/:id/cvlac ===================================
+// «Exportar datos para el CvLAC»: una fila por participante y por cada profesor
+// de su acta (services/cvlac.ts).
+router.get('/cohortes/:id/cvlac', async (req, res) => {
+  try {
+    const r = await excelCvlacCohorte(req.params.id);
+    if (!r) return res.status(404).json({ error: 'COHORTE_NOT_FOUND' });
+    const ascii = r.nombreArchivo.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '');
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(r.nombreArchivo)}`);
+    res.setHeader('X-Filas', String(r.filas));
+    res.send(r.buffer);
+  } catch (e) {
+    console.error('[cvlac]', e);
+    res.status(500).json({ error: 'CVLAC_FALLO', detail: (e as Error).message });
+  }
 });
 
 // === POST /api/admin/cohortes/:id/cargar-excel ===========================
