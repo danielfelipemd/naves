@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { confirmar } from '../../components/inalde/Dialogos';
+import { Header } from '../../components/inalde/Header';
 import { api } from '../../lib/api';
 import { formatBackendError } from '../../lib/errors';
 import { FORMATOS, acceptDe, revisarFormato } from '../../lib/formatos';
@@ -215,32 +216,43 @@ export default function MiActa() {
     } finally { setEnviando(false); }
   }
 
-  const Marco = ({ children }: { children: React.ReactNode }) => (
+  // El marco de la pantalla, con la barra del sistema y la caja de las demás
+  // pantallas del participante (antes el título salía pegado a la esquina).
+  // Es una FUNCIÓN y no un componente: declarado como componente dentro de
+  // MiActa, cada render creaba un tipo nuevo y React desmontaba y volvía a
+  // montar todo lo de dentro en cada cambio de estado. El campo de la firma
+  // escrita perdía el foco con cada letra y el lienzo se borraba.
+  const marco = (children: React.ReactNode) => (
     <>
-      <div className="border-b-[3px] border-inalde-red pb-4 mb-6">
-        <p className="section-subtitle mb-1">Trabajo de grado</p>
-        <h1 className="section-title">Mi acta</h1>
-      </div>
-      {children}
+      <Header />
+      <main className="pt-36 pb-16 px-4 sm:px-8">
+        <div className="w-full bg-white rounded-lg shadow-inalde-card p-5 sm:p-10">
+          <div className="border-b-[3px] border-inalde-red pb-4 mb-6">
+            <p className="section-subtitle mb-1">Trabajo de grado</p>
+            <h1 className="section-title">Mi acta</h1>
+          </div>
+          {children}
+        </div>
+      </main>
     </>
   );
 
-  if (cargando) return <Marco><p className="text-inalde-gray text-sm">Cargando tu acta…</p></Marco>;
+  if (cargando) return marco(<p className="text-inalde-gray text-sm">Cargando tu acta…</p>);
   if (errorCarga) {
     return (
-      <Marco>
+      marco(<>
         <div className="rounded border-l-4 border-inalde-red bg-red-50 px-4 py-3 text-sm">
           {errorCarga}{' '}
           <button onClick={() => { void cargar(); }} className="underline font-semibold">Reintentar</button>
         </div>
-      </Marco>
+      </>)
     );
   }
 
   // Todavía no hay acta, o la sustentación no ha ocurrido.
   if (!data?.existe || data.motivo === 'AUN_NO') {
     return (
-      <Marco>
+      marco(<>
         <div className="card-inalde p-6">
           <p className="font-primary font-bold text-lg text-inalde-text mb-2">Tu acta aún no está disponible</p>
           <p className="text-sm text-inalde-gray">
@@ -253,25 +265,25 @@ export default function MiActa() {
             </p>
           )}
         </div>
-      </Marco>
+      </>)
     );
   }
 
   if (data.motivo === 'ANULADA') {
     return (
-      <Marco>
+      marco(<>
         <div className="rounded border-l-4 border-inalde-red bg-red-50 px-4 py-4 text-sm">
           <strong>Tu acta fue anulada.</strong> Habla con la coordinación del programa para saber
           cómo continuar.
         </div>
-      </Marco>
+      </>)
     );
   }
 
   const cadena = data.cadena ?? [];
 
   return (
-    <Marco>
+    marco(<>
       {(exito || data.ya_firme) && (
         <div className="rounded border-l-4 border-green-600 bg-green-50 px-4 py-3 text-sm mb-6">
           <strong>Ya firmaste tu acta.</strong>{' '}
@@ -425,6 +437,6 @@ export default function MiActa() {
           </ul>
         </div>
       )}
-    </Marco>
+    </>)
   );
 }
