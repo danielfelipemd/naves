@@ -333,12 +333,13 @@ export async function generarReporteWord(cohorteId: string, campos: CamposEditab
   kids.push(filaAacsbCiclo('LO2', lo2Actual));
   const aacsbHist = (aacsb ?? []) as any[];
   if (aacsbHist.length) {
-    kids.push(P('Registro histórico (aacsb_tabla):', { bold: true, after: 60 }));
+    // Mismas columnas y en el mismo orden que la AACSB Table 5-1 de la pantalla Export.
+    kids.push(P('AACSB Table 5-1 (registro histórico):', { bold: true, after: 60 }));
     kids.push(tabla(
-      ['Año', 'Competencia', 'Medida', 'Target', 'Dónde', 'Cuándo', 'Resultados'],
+      ['ID', 'Measure (Direct/Indirect)', 'Competency Goal / LO', 'Target', 'Form of Measure', 'Where Assessed', 'When Assessed', 'Data Results', 'Year'],
       aacsbHist.map((r) => [
-        String(r.anio ?? ''), String(r.competencia ?? ''), String(r.tipo_medida ?? ''),
-        String(r.target ?? ''), String(r.where_assessed ?? ''), String(r.when_assessed ?? ''), String(r.resultados ?? ''),
+        String(r.id ?? ''), String(r.tipo_medida ?? ''), String(r.competencia ?? ''), String(r.target ?? ''),
+        String(r.how_assessed ?? ''), String(r.where_assessed ?? ''), String(r.when_assessed ?? ''), String(r.resultados ?? ''), String(r.anio ?? ''),
       ]),
     ));
   }

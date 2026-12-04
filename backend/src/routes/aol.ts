@@ -2,8 +2,10 @@ import { Router } from 'express';
 import { supabaseAdmin } from '../db/supabase.js';
 import { codigoAolDeEtiqueta } from '../services/aol/cohorte-codigo.js';
 import { requireAuth, requireRole, type AuthenticatedRequest } from '../auth/middleware.js';
-import { proyectosFase2 } from '../services/proyectos-fase2.js';
 import { analizarProyecto } from '../services/aol/pipeline.js';
+import { normalizarResultado } from '../services/aol/resultado.js';
+import { trabajosDeCohorte, porAnalizar } from '../services/aol/trabajos.js';
+import { correrLote, nuevoEstadoLote, type EstadoLote } from '../services/aol/lote.js';
 import { firmarCalificacion } from '../services/aol/firma.js';
 import { generarReporteWord, generarReporteExcel, generarPaqueteCierre } from '../services/aol/export.js';
 import { generarLecturaImpacto } from '../services/aol/impacto.js';
@@ -49,6 +51,8 @@ async function nombreAutor(req: AuthenticatedRequest): Promise<string> {
 }
 
 // GET /api/aol/trabajos?cohorte_id=<id> — trabajos por calificar de la cohorte.
+// La lista y sus estados salen de services/aol/trabajos.ts, la misma que usa
+// «Analizar todos» para elegir qué analizar.
 router.get('/trabajos', ...soloAdmin, async (req: AuthenticatedRequest, res) => {
   const cohorteId = String(req.query.cohorte_id ?? '').trim();
   if (!cohorteId) return res.status(400).json({ error: 'FALTA_COHORTE' });
@@ -57,67 +61,21 @@ router.get('/trabajos', ...soloAdmin, async (req: AuthenticatedRequest, res) => 
     .from('cohortes').select('id, etiqueta').eq('id', cohorteId).maybeSingle();
   if (!coh) return res.status(404).json({ error: 'COHORTE_NO_ENCONTRADA' });
 
-  const pf = await proyectosFase2(cohorteId);
-  const entradas = [...pf.values()];
-  const proyIds = entradas.map((e) => e.proyecto_id);
-  const equipoIds = [...new Set(entradas.map((e) => e.equipo_id))];
-
-  const [cont, antes, analisis, califs] = await Promise.all([
-    proyIds.length
-      ? supabaseAdmin.from('proyecto_contenido').select('proyecto_id, one_pager_path, logo_path, modelo_financiero_path').in('proyecto_id', proyIds)
-      : Promise.resolve({ data: [] as any[] }),
-    equipoIds.length
-      ? supabaseAdmin.from('anteproyectos').select('equipo_id, archivo_proyecto_final_path').in('equipo_id', equipoIds)
-      : Promise.resolve({ data: [] as any[] }),
-    proyIds.length
-      ? supabaseAdmin.from('aol_analisis').select('proyecto_plataforma_id, estado, resultado').in('proyecto_plataforma_id', proyIds)
-      : Promise.resolve({ data: [] as any[] }),
-    proyIds.length
-      ? supabaseAdmin.from('aol_calificacion').select('proyecto_plataforma_id').in('proyecto_plataforma_id', proyIds)
-      : Promise.resolve({ data: [] as any[] }),
-  ]);
-
-  const contById = new Map(((cont.data ?? []) as any[]).map((x) => [x.proyecto_id, x]));
-  const bpByEquipo = new Map(((antes.data ?? []) as any[]).map((x) => [x.equipo_id, x.archivo_proyecto_final_path]));
-  const sugerenciaSet = new Set(((analisis.data ?? []) as any[]).filter((a) => a.estado === 'sugerencia').map((a) => a.proyecto_plataforma_id));
-  // "Revisar": el análisis tiene ítems de confianza baja o citas rechazadas por R1
-  // (necesitan atención humana antes de calificar).
-  const revisarSet = new Set(((analisis.data ?? []) as any[])
-    .filter((a) => a.estado === 'sugerencia' && Array.isArray(a.resultado?.traits) && a.resultado.traits.some((t: any) => t.confianza === 'baja'))
-    .map((a) => a.proyecto_plataforma_id));
-  const califSet = new Set(((califs.data ?? []) as any[]).map((c) => c.proyecto_plataforma_id));
-
-  const trabajos = entradas.map((e) => {
-    const ct = contById.get(e.proyecto_id);
-    const entrega = {
-      bp: !!bpByEquipo.get(e.equipo_id),
-      one_pager: !!ct?.one_pager_path,
-      logo: !!ct?.logo_path,
-      modelo: !!ct?.modelo_financiero_path,
-    };
-    const completa = entrega.bp && entrega.one_pager && entrega.logo && entrega.modelo;
-    // Estado análisis: hay sugerencia guardada → 'sugerencia'; entrega completa
-    // pero sin análisis → 'en_cola' (lo dispara la Fase 3); si no, 'sin_entrega'.
-    const estado_analisis = revisarSet.has(e.proyecto_id)
-      ? 'revisar'
-      : sugerenciaSet.has(e.proyecto_id) ? 'sugerencia' : completa ? 'en_cola' : 'sin_entrega';
-    const estado_aol = califSet.has(e.proyecto_id) ? 'calificado' : 'pendiente';
-    return {
-      proyecto_id: e.proyecto_id,
-      proyecto: e.proyecto,
-      integrantes: e.autores ?? '',
-      entrega, completa, estado_analisis, estado_aol,
-    };
-  }).sort((a, b) => a.proyecto.localeCompare(b.proyecto));
-
-  const por_calificar = trabajos.filter((t) => t.estado_aol === 'pendiente').length;
-  res.json({ cohorte_id: cohorteId, etiqueta: (coh as any).etiqueta ?? cohorteId, por_calificar, trabajos });
+  try {
+    const trabajos = await trabajosDeCohorte(cohorteId, (id) => analisisJobs.get(id));
+    const por_calificar = trabajos.filter((t) => t.estado_aol === 'pendiente').length;
+    const por_analizar = trabajos.filter(porAnalizar).length;
+    res.json({ cohorte_id: cohorteId, etiqueta: (coh as any).etiqueta ?? cohorteId, por_calificar, por_analizar, trabajos });
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message ?? 'AOL_TRABAJOS' });
+  }
 });
 
 // POST /api/aol/analizar/:proyectoId — dispara el pipeline calificador (§7) para
 // un trabajo. Descarga BP.pdf + modelo .xlsx, corre quick-screen + IA + R1 y
-// guarda aol_analisis (descartando el análisis previo). "Re-analizar" del Director
-// / disparo al completar entrega.
+// guarda aol_analisis (descartando el análisis previo). Lo lanzan «Analizar» y
+// «Volver a analizar» del Director; no hay disparo automático al completar la
+// entrega (para varios trabajos a la vez está POST /analizar-cohorte).
 //
 // La corrida es LENTA (1-2 min: Opus + reintento R1), más que cualquier timeout
 // HTTP, así que se ejecuta en SEGUNDO PLANO: respondemos 202 al instante y el
@@ -188,8 +146,10 @@ router.get('/calificar/:proyectoId', ...soloAdmin, async (req: AuthenticatedRequ
   // Normaliza: si el análisis fue bloqueado por compuerta, su `resultado` guardado
   // es {bloqueado:true} (la columna es NOT NULL). Al cliente le damos resultado:null
   // para que muestre la tarjeta de compuertas (desde quick_screen), no la rúbrica.
+  // Con traits, se normaliza al leer (resultado.ts): los análisis guardados antes
+  // del 04/12/2026 traen totales mal sumados y algún trait repetido.
   const analisisNorm = analisis
-    ? { ...(analisis as any), resultado: (analisis as any).resultado?.traits ? (analisis as any).resultado : null }
+    ? { ...(analisis as any), resultado: (analisis as any).resultado?.traits ? normalizarResultado((analisis as any).resultado).resultado : null }
     : null;
 
   res.json({
@@ -376,6 +336,62 @@ router.get('/export/:cohorteId/excel', ...soloAdmin, async (req: AuthenticatedRe
   } catch (e: any) {
     res.status(400).json({ error: e?.message ?? 'EXPORT_FALLO' });
   }
+});
+
+// --- «Analizar todos» (por cohorte) -----------------------------------------
+// Corre el pipeline sobre los trabajos con entrega completa, sin análisis y sin
+// calificar (porAnalizar), de dos en dos y en segundo plano. El estado vive en
+// memoria, como el de cada trabajo: un reinicio del servidor lo borra, pero lo
+// ya analizado queda guardado y volver a pulsar sigue con lo que falte.
+const lotesCohorte = new Map<string, EstadoLote>();
+
+// POST /api/aol/analizar-cohorte/:cohorteId — arranca el lote (202) o devuelve
+// el que ya está en curso para esa cohorte.
+router.post('/analizar-cohorte/:cohorteId', ...soloAdmin, async (req: AuthenticatedRequest, res) => {
+  if (!config.anthropic.apiKey) {
+    return res.status(503).json({ error: 'IA_NO_CONFIGURADA', mensaje: 'Falta configurar ANTHROPIC_API_KEY en el servidor.' });
+  }
+  const cohorteId = req.params.cohorteId;
+  const enCurso = lotesCohorte.get(cohorteId);
+  if (enCurso?.estado === 'procesando') return res.status(202).json(enCurso);
+
+  let trabajos;
+  try {
+    trabajos = (await trabajosDeCohorte(cohorteId, (id) => analisisJobs.get(id))).filter(porAnalizar);
+  } catch (e: any) {
+    return res.status(500).json({ error: e?.message ?? 'AOL_TRABAJOS' });
+  }
+  const estado = nuevoEstadoLote(trabajos.length);
+  lotesCohorte.set(cohorteId, estado);
+  if (!trabajos.length) {
+    estado.estado = 'terminado';
+    estado.terminado_en = estado.iniciado_en;
+    return res.json(estado);
+  }
+
+  // Cada trabajo también queda en analisisJobs: así la pantalla Calificar y el
+  // botón individual ven que está en curso y no lanzan otra corrida encima.
+  void correrLote(trabajos, async (t) => {
+    if (analisisJobs.get(t.proyecto_id)?.estado === 'procesando') throw new Error('YA_EN_CURSO: este trabajo ya se estaba analizando.');
+    analisisJobs.set(t.proyecto_id, { estado: 'procesando' });
+    try {
+      const r = await analizarProyecto(t.proyecto_id);
+      analisisJobs.set(t.proyecto_id, { estado: 'listo', bloqueado: r.bloqueado, reutilizado: r.reutilizado });
+      return r;
+    } catch (e: any) {
+      analisisJobs.set(t.proyecto_id, { estado: 'error', error: e?.message ?? 'ANALISIS_FALLO' });
+      throw e;
+    }
+  }, estado);
+  res.status(202).json(estado);
+});
+
+// GET /api/aol/analizar-cohorte/:cohorteId/estado — sondeo del lote.
+// 'inactivo' = no hay lote en memoria (nunca se lanzó, o el servidor se reinició).
+router.get('/analizar-cohorte/:cohorteId/estado', ...soloAdmin, async (req: AuthenticatedRequest, res) => {
+  const estado = lotesCohorte.get(req.params.cohorteId);
+  if (!estado) return res.json({ estado: 'inactivo' });
+  res.json(estado);
 });
 
 export default router;

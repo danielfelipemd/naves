@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../../../lib/api';
 import { formatBackendError } from '../../../lib/errors';
+import { confirmar } from '../../../components/inalde/Dialogos';
+import { corregirTotalEnParrafo, desajusteDelParrafo, textoError } from './utilidades';
 
 // AoL — Fase 2: pantalla "Calificar" (§8). El Director revisa la sugerencia de la
 // IA (quick screen + modelo financiero + rúbrica de 6 traits), ajusta los puntajes,
@@ -34,13 +36,19 @@ interface Chequeo {
   evidencia: string;
   nota: string;
 }
+// null = no se pudo comprobar («No verificado»): PDF sin texto, o un modelo en
+// el que no se encontró el balance. Los análisis anteriores al 04/12/2026 no
+// traen texto_legible ni balance_detalle.
+interface BalanceDetalle { hoja: string; fila_activo: number; fila_pasivo_patrimonio: number; periodos: number; diferencia_maxima: number; }
 interface QuickScreen {
   paginas: number;
   paginas_ok: boolean;
-  toc: boolean;
-  declaracion_ia: boolean;
+  texto_legible?: boolean;
+  toc: boolean | null;
+  declaracion_ia: boolean | null;
   formulas_visibles: boolean;
-  balance_cuadra: boolean;
+  balance_cuadra: boolean | null;
+  balance_detalle?: BalanceDetalle | null;
   compuertas_bloqueantes: string[];
 }
 interface Resultado {
@@ -49,6 +57,8 @@ interface Resultado {
   parrafo: string;
   total: number;
   on_standard: boolean;
+  /** Lo que el servidor corrigió de la respuesta de la IA (total, traits repetidos…). */
+  correcciones?: string[];
 }
 interface Analisis {
   id: number;
@@ -94,23 +104,40 @@ function esRevisionObligatoria(t: Trait | undefined): boolean {
   return t.confianza === 'baja' || !t.evidencia || !t.evidencia.trim();
 }
 
-// ✓ / ✗ para el quick screen.
-function CheckMark({ ok }: { ok: boolean }) {
+// ✓ / ✗ / «No verificado» para el quick screen.
+function CheckMark({ ok }: { ok: boolean | null | undefined }) {
+  if (ok == null) {
+    return <span className="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded bg-inalde-gray-bg text-inalde-gray">No verificado</span>;
+  }
   return (
-    <span className={`font-bold ${ok ? 'text-green-700' : 'text-inalde-red'}`}>{ok ? '✓' : '✗'}</span>
+    <span className={`font-bold ${ok ? 'text-green-700' : 'text-inalde-red'}`} aria-label={ok ? 'Sí' : 'No'}>{ok ? '✓' : '✗'}</span>
   );
 }
 
-function QuickRow({ label, ok, valor }: { label: string; ok: boolean; valor?: string }) {
+function QuickRow({ label, ok, valor, detalle }: { label: string; ok: boolean | null | undefined; valor?: string; detalle?: string }) {
   return (
-    <div className="flex items-center justify-between gap-3 py-1.5 border-b border-inalde-gray-light last:border-b-0">
-      <span className="text-sm text-inalde-text">{label}</span>
-      <span className="flex items-center gap-2 text-sm text-inalde-gray tabular-nums">
-        {valor && <span>{valor}</span>}
-        <CheckMark ok={ok} />
-      </span>
+    <div className="py-1.5 border-b border-inalde-gray-light last:border-b-0">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm text-inalde-text">{label}</span>
+        <span className="flex items-center gap-2 text-sm text-inalde-gray tabular-nums">
+          {valor && <span>{valor}</span>}
+          <CheckMark ok={ok} />
+        </span>
+      </div>
+      {detalle && <p className="text-[11px] text-inalde-gray mt-0.5">{detalle}</p>}
     </div>
   );
+}
+
+const fmtNum = (n: number) => n.toLocaleString('es-CO', { maximumFractionDigits: 2 });
+
+// Dónde se comprobó el balance (o por qué no), para que el Director lo pueda revisar.
+function detalleBalance(q: QuickScreen): string | undefined {
+  const d = q.balance_detalle;
+  if (q.balance_cuadra == null) return q.balance_detalle === undefined ? undefined : 'No se encontró en el modelo un balance con «Total activo» y «Pasivo y patrimonio» que comparar.';
+  if (!d) return undefined;
+  const donde = `Hoja «${d.hoja}», filas ${d.fila_activo} y ${d.fila_pasivo_patrimonio}, ${d.periodos} ${d.periodos === 1 ? 'período' : 'períodos'}`;
+  return q.balance_cuadra ? `${donde}.` : `${donde}: diferencia de hasta ${fmtNum(d.diferencia_maxima)}.`;
 }
 
 // Estilos por estado de un chequeo del modelo financiero.
@@ -195,8 +222,14 @@ export default function AolCalificar() {
   const seleccionCompleta = TRAITS_IDS.every((id) => !!selected[id]);
   const onStandard = total >= ON_STANDARD_MIN;
 
-  async function analizarAhora() {
+  // forzar: volver a analizar aunque ya haya un análisis con los mismos archivos.
+  async function analizarAhora(forzar = false) {
     if (!proyectoId) return;
+    if (forzar && !(await confirmar({
+      titulo: 'Volver a analizar',
+      mensaje: 'Se hará un análisis nuevo con IA (tarda 1 o 2 minutos) y reemplazará al actual. Lo que haya ajustado en esta pantalla sin firmar se pierde.',
+      aceptar: 'Volver a analizar',
+    }))) return;
     setAnalizando(true);
     setErr('');
     setOkMsg('');
@@ -204,7 +237,7 @@ export default function AolCalificar() {
     try {
       // El análisis corre en SEGUNDO PLANO en el backend (Opus + reintento R1 puede
       // tardar 1-2 min, más que el timeout HTTP). Disparamos y sondeamos el estado.
-      await api.post(`/aol/analizar/${proyectoId}`, {});
+      await api.post(`/aol/analizar/${proyectoId}`, { forzar });
       // Si al volver el ref ya no coincide, el usuario cambió de proyecto: este
       // sondeo quedó obsoleto y no debe tocar la pantalla nueva.
       const miSondeo = sondeoVigente.current;
@@ -233,9 +266,15 @@ export default function AolCalificar() {
           }
           continue; // red intermitente: reintentamos en la próxima vuelta
         }
-        if (estado === 'error') { setErr(error || 'El análisis falló.'); return; }
-        // 'listo' o 'inactivo' (proceso reiniciado): recargamos y mostramos lo que haya.
-        if (estado === 'listo' || estado === 'inactivo') { await cargar(); return; }
+        if (estado === 'error') { setErr(textoError(error || 'ANALISIS_FALLO')); return; }
+        if (estado === 'listo') { await cargar(); return; }
+        // 'inactivo': el servidor se reinició (p. ej., una actualización) y la
+        // corrida se perdió. Se recarga lo que haya y se dice.
+        if (estado === 'inactivo') {
+          await cargar();
+          setErr('El análisis se interrumpió porque el servidor se reinició. Vuelva a lanzarlo.');
+          return;
+        }
         // 'procesando' → seguimos sondeando.
       }
       setErr('El análisis está tardando más de lo esperado. Recarga la página en un momento.');
@@ -257,9 +296,18 @@ export default function AolCalificar() {
     setSelected(next);
   }
 
+  const desajuste = seleccionCompleta ? desajusteDelParrafo(parrafo, total, onStandard) : null;
+
   async function firmar() {
-    if (!proyectoId || !analisis || !resultado) return;
+    if (!proyectoId || !analisis) return;
     if (!seleccionCompleta || !parrafo.trim()) return;
+    if (desajuste && !(await confirmar({
+      titulo: 'El párrafo no coincide con la calificación',
+      mensaje: `El párrafo dice ${desajuste} y la calificación es ${total}/18, ${onStandard ? 'on' : 'below'} standard. Ese párrafo va al reporte AACSB.`,
+      aceptar: 'Firmar de todos modos',
+      cancelar: 'Volver y corregir',
+      tono: 'peligro',
+    }))) return;
     setFirmando(true);
     setErr('');
     setOkMsg('');
@@ -276,7 +324,8 @@ export default function AolCalificar() {
         parrafo: parrafo.trim(),
         analisis_id: analisis.id,
         version_cerebro: analisis.version_cerebro,
-        sugerencia_ia,
+        // Con compuerta bloqueante no hay sugerencia de la IA: la calificación es manual.
+        sugerencia_ia: resultado ? sugerencia_ia : undefined,
       });
       setOkMsg('Calificación firmada correctamente.');
       await cargar();
@@ -357,7 +406,7 @@ export default function AolCalificar() {
           <div className="rounded border-l-4 border-inalde-gold bg-amber-50 px-4 py-3 text-sm text-inalde-text w-full">
             Este trabajo aún no tiene análisis IA.
           </div>
-          <button type="button" className="btn-inalde-primary" onClick={analizarAhora} disabled={analizando}>
+          <button type="button" className="btn-inalde-primary" onClick={() => analizarAhora()} disabled={analizando}>
             {analizando ? (
               <>
                 <span className="inline-block h-4 w-4 rounded-full border-2 border-white/40 border-t-white animate-spin" />
@@ -370,23 +419,22 @@ export default function AolCalificar() {
         </div>
       )}
 
-      {/* Caso 2: compuerta bloqueante (análisis sin resultado) */}
+      {/* Caso 2: compuerta bloqueante (análisis sin resultado): la IA no sugiere,
+          el Director califica a mano con la misma rúbrica y firma igual. */}
       {analisis && !resultado && (
-        <div className="rounded-lg border-2 border-inalde-red bg-red-50 p-6">
-          <p className="font-primary font-bold text-inalde-red text-lg mb-3">No se puede calificar</p>
-          <p className="text-sm text-inalde-text mb-3">
-            El análisis IA detectó compuertas bloqueantes que impiden generar una sugerencia:
-          </p>
+        <div className="mb-8 rounded-lg border-l-4 border-inalde-red bg-red-50 px-5 py-4" role="note">
+          <p className="font-primary font-bold text-inalde-red mb-2">Compuerta bloqueante: la IA no generó una sugerencia</p>
           <ul className="list-disc list-inside flex flex-col gap-1 text-sm text-inalde-text">
             {analisis.quick_screen.compuertas_bloqueantes.map((c, i) => (
               <li key={i}>{c}</li>
             ))}
           </ul>
+          <p className="text-sm text-inalde-text mt-3">Puede calificarlo a mano con la rúbrica de abajo y firmar.</p>
         </div>
       )}
 
-      {/* Caso 3: hay resultado → flujo completo de calificación */}
-      {analisis && resultado && (
+      {/* Caso 3: hay análisis → flujo de calificación (con o sin sugerencia de la IA) */}
+      {analisis && (
         <div className="flex flex-col gap-10 pb-28">
           {/* (a) Análisis IA del documento */}
           <section>
@@ -400,24 +448,46 @@ export default function AolCalificar() {
                   valor={String(analisis.quick_screen.paginas)}
                   ok={analisis.quick_screen.paginas_ok}
                 />
+                {analisis.quick_screen.texto_legible === false && (
+                  <QuickRow label="El PDF tiene texto legible" ok={false} />
+                )}
                 <QuickRow label="Tabla de contenido (TdC)" ok={analisis.quick_screen.toc} />
                 <QuickRow label="Declaración de uso de IA" ok={analisis.quick_screen.declaracion_ia} />
                 <QuickRow label="Fórmulas visibles" ok={analisis.quick_screen.formulas_visibles} />
-                <QuickRow label="El balance cuadra" ok={analisis.quick_screen.balance_cuadra} />
+                <QuickRow label="El balance cuadra" ok={analisis.quick_screen.balance_cuadra} detalle={detalleBalance(analisis.quick_screen)} />
               </div>
-              <div className="mt-4 pt-3 border-t border-inalde-gray-light flex items-baseline justify-between">
-                <span className="font-primary font-semibold text-sm uppercase tracking-wider text-inalde-gray">
-                  Total sugerido por la IA
-                </span>
-                <span className="font-primary font-bold text-2xl text-inalde-text tabular-nums">
-                  {resultado.total}
-                  <span className="text-base text-inalde-gray">/18</span>
-                </span>
-              </div>
+              {resultado && (
+                <div className="mt-4 pt-3 border-t border-inalde-gray-light flex items-baseline justify-between">
+                  <span className="font-primary font-semibold text-sm uppercase tracking-wider text-inalde-gray">
+                    Total sugerido por la IA
+                  </span>
+                  <span className="font-primary font-bold text-2xl text-inalde-text tabular-nums">
+                    {resultado.total}
+                    <span className="text-base text-inalde-gray">/18</span>
+                  </span>
+                </div>
+              )}
+              {!!resultado?.correcciones?.length && (
+                <div className="mt-3 text-xs text-inalde-gray">
+                  <p className="font-semibold">El sistema corrigió la respuesta de la IA:</p>
+                  <ul className="list-disc pl-5 mt-1 space-y-0.5">
+                    {resultado.correcciones.map((c, i) => <li key={i}>{c}</li>)}
+                  </ul>
+                </div>
+              )}
+              {editando && (
+                <div className="mt-4 pt-3 border-t border-inalde-gray-light flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs text-inalde-gray">Análisis con el cerebro v{analisis.version_cerebro}.</span>
+                  <button type="button" className="btn-inalde-secondary" onClick={() => analizarAhora(true)} disabled={analizando}>
+                    {analizando ? 'Analizando… (1-2 min)' : 'Volver a analizar'}
+                  </button>
+                </div>
+              )}
             </div>
           </section>
 
-          {/* (b) Análisis del modelo financiero */}
+          {/* (b) Análisis del modelo financiero (solo si la IA calificó) */}
+          {resultado && (
           <section>
             <h2 className="font-primary font-bold text-sm uppercase tracking-widest text-inalde-red mb-4 pb-2 border-b border-inalde-gray-light">
               Análisis del modelo financiero
@@ -435,6 +505,7 @@ export default function AolCalificar() {
               />
             </div>
           </section>
+          )}
 
           {/* (c) Rúbrica */}
           <section>
@@ -442,7 +513,7 @@ export default function AolCalificar() {
               <h2 className="font-primary font-bold text-sm uppercase tracking-widest text-inalde-red">
                 Rúbrica de evaluación (6 traits)
               </h2>
-              {editando && (
+              {editando && resultado && (
                 <button type="button" className="btn-inalde-secondary" onClick={aceptarSugerenciaIA}>
                   Aceptar sugerencia IA
                 </button>
@@ -489,14 +560,23 @@ export default function AolCalificar() {
               value={parrafo}
               onChange={(e) => setParrafo(e.target.value)}
               disabled={!editando}
+              aria-describedby={desajuste ? 'aviso-parrafo' : undefined}
               placeholder="Redacte el párrafo de retroalimentación para el equipo…"
             />
+            {editando && desajuste && (
+              <div id="aviso-parrafo" className="mt-2 rounded border-l-4 border-inalde-gold bg-amber-50 px-3 py-2 text-sm text-inalde-text flex flex-wrap items-center justify-between gap-3" role="status">
+                <span>El párrafo dice {desajuste}, pero la calificación es <strong>{total}/18, {onStandard ? 'on' : 'below'} standard</strong>.</span>
+                <button type="button" className="btn-inalde-secondary" onClick={() => setParrafo((p) => corregirTotalEnParrafo(p, total, onStandard))}>
+                  Poner {total}/18 en el párrafo
+                </button>
+              </div>
+            )}
           </section>
         </div>
       )}
 
       {/* (e) Barra fija con el total y la firma */}
-      {analisis && resultado && editando && (
+      {analisis && editando && (
         <div className="sticky bottom-0 -mx-4 sm:-mx-6 md:-mx-8 mt-6 border-t-2 border-inalde-gray-light bg-white/95 backdrop-blur px-4 sm:px-6 md:px-8 py-4 shadow-[0_-2px_8px_rgba(0,0,0,0.06)]">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-baseline gap-4">

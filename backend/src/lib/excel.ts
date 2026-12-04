@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 
 /** Normaliza un header de Excel: sin acentos, lowercase, snake_case. */
 export function normalizeHeaderKey(s: unknown): string {
@@ -247,6 +248,63 @@ function colNumberToLetter(n: number): string {
   return s;
 }
 
+const NS_HOJA = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const NS_RELACIONES = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const escaparRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+/**
+ * Quita el prefijo con el que algunos programas escriben las etiquetas de un
+ * libro (`<x:workbook><x:sheets>…`, típico del SDK Open XML de .NET). Es XML
+ * válido y Excel lo abre, pero ExcelJS busca las etiquetas por su nombre
+ * literal, no encuentra ninguna y revienta con «Cannot read properties of
+ * undefined (reading 'sheets')». Pasó con el modelo financiero de CoAtelier
+ * (MBA INT 24-26, 03/12/2026).
+ */
+export function quitarPrefijosXml(xml: string): string {
+  let out = xml;
+  for (const ns of [NS_HOJA, NS_RELACIONES]) {
+    const declaracion = new RegExp(`xmlns:([A-Za-z_][\\w.-]*)="${escaparRe(ns)}"`, 'g');
+    const prefijos = [...new Set([...out.matchAll(declaracion)].map((m) => m[1]))];
+    for (const p of prefijos) {
+      out = out.replace(new RegExp(`<(/?)${escaparRe(p)}:`, 'g'), '<$1');
+      // Si la parte ya declaraba ese mismo espacio de nombres por defecto, la
+      // declaración con prefijo sobra; si no, pasa a ser la de por defecto.
+      const yaPorDefecto = out.includes(`xmlns="${ns}"`);
+      out = out.split(`xmlns:${p}="${ns}"`).join(yaPorDefecto ? '' : `xmlns="${ns}"`);
+    }
+  }
+  return out;
+}
+
+async function abrirXlsx(buffer: Buffer | Uint8Array): Promise<ExcelJS.Workbook> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(new Uint8Array(buffer).buffer as ArrayBuffer);
+  return wb;
+}
+
+/**
+ * Abre un .xlsx. Si ExcelJS no lo entiende, reescribe sus partes XML sin
+ * prefijos de espacio de nombres y lo vuelve a intentar; si tampoco así,
+ * lanza el error original.
+ */
+export async function cargarXlsx(buffer: Buffer): Promise<ExcelJS.Workbook> {
+  try {
+    return await abrirXlsx(buffer);
+  } catch (errorOriginal) {
+    let zip: JSZip;
+    try { zip = await JSZip.loadAsync(buffer); } catch { throw errorOriginal; }
+    let reescritas = 0;
+    for (const [nombre, entrada] of Object.entries(zip.files)) {
+      if (entrada.dir || !/\.(xml|rels)$/i.test(nombre)) continue;
+      const xml = await entrada.async('string');
+      const limpio = quitarPrefijosXml(xml);
+      if (limpio !== xml) { zip.file(nombre, limpio); reescritas++; }
+    }
+    if (!reescritas) throw errorOriginal;
+    return abrirXlsx(await zip.generateAsync({ type: 'nodebuffer' }));
+  }
+}
+
 /**
  * Abre un .xlsx subido. Devuelve null si no se puede leer, en vez de lanzar:
  * en una ruta async de Express 4 una excepción sin capturar no llega al
@@ -255,9 +313,7 @@ function colNumberToLetter(n: number): string {
  */
 export async function leerLibroExcel(buffer: Buffer): Promise<ExcelJS.Workbook | null> {
   try {
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(new Uint8Array(buffer).buffer as ArrayBuffer);
-    return wb;
+    return await cargarXlsx(buffer);
   } catch {
     return null;
   }

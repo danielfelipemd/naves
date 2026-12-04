@@ -88,6 +88,8 @@ export interface OpcionesJuicio {
   modelo?: string;
   /** Recibe el consumo de tokens de cada llamada. */
   onUso?: (u: UsoJuicio) => void;
+  /** Indicación adicional para un reintento (p. ej. faltaba o se repetía un trait). */
+  instruccionExtra?: string;
 }
 
 /**
@@ -130,9 +132,10 @@ EXTRACTOS DEL MODELO FINANCIERO (hoja!celda):
 ${extractosExcel}`;
 
   // Lo que cambia en el reintento R1 va aparte, después del bloque cacheado.
-  const cola = reintentoCitas?.length
+  const base = reintentoCitas?.length
     ? `SEGUNDA PASADA: estas evidencias NO se encontraron literalmente en los extractos y fueron rechazadas — rehágalas con una cita EXACTA del extracto o baje la confianza a "baja": ${reintentoCitas.join(', ')}.`
     : 'Califique ahora el trabajo.';
+  const cola = opts.instruccionExtra ? `${base}\n\n${opts.instruccionExtra}` : base;
 
   const resp = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',

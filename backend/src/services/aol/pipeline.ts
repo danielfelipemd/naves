@@ -1,109 +1,45 @@
 import { createHash } from 'node:crypto';
-import ExcelJS from 'exceljs';
+import type ExcelJS from 'exceljs';
 import { supabaseAdmin } from '../../db/supabase.js';
 import { downloadTrabajoGradoFile } from '../storage.js';
-import { cargarCerebro, juzgar, type ResultadoJuicio, type OpcionesJuicio } from './juicio.js';
+import { cargarXlsx } from '../../lib/excel.js';
+import { cargarCerebro, juzgar, type Cerebro, type OpcionesJuicio } from './juicio.js';
+import { quickScreen, VERSION_QUICK_SCREEN, type QuickScreen, type PaginaPdf } from './quick-screen.js';
+import { normalizarResultado, type ResultadoNormalizado } from './resultado.js';
+
+export type { QuickScreen } from './quick-screen.js';
 
 // =====================================================================
 // AoL §7 — Pipeline calificador. Flujo por trabajo:
-//   7.2 quick screen (determinístico) → 7.3 extracción (LEER) →
-//   7.4 juicio (JUZGAR, Claude) → 7.5 verificación R1 + R6 → guardar aol_analisis
+//   7.2 quick screen (determinístico, quick-screen.ts) → 7.3 extracción (LEER) →
+//   7.4 juicio (JUZGAR, Claude) + normalización (resultado.ts) →
+//   7.5 verificación R1 + R6 → guardar aol_analisis
 // =====================================================================
 
 export const hashArchivo = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
-// Letra de columna Excel → número (A=1, B=2, …, AA=27).
-function colNum(letras: string): number {
-  let n = 0;
-  for (const ch of letras.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
-  return n;
-}
-
-export interface QuickScreen {
-  entrega_completa: boolean; paginas: number; paginas_ok: boolean;
-  toc: boolean; declaracion_ia: boolean; formulas_visibles: boolean;
-  balance_cuadra: boolean | null;
-  compuertas_bloqueantes: string[];
-}
-
-interface PdfExtraido { paginas: number; textoCompleto: string; pages: Array<{ num: number; text: string }>; }
+interface PdfExtraido { paginas: number; textoCompleto: string; pages: PaginaPdf[]; }
 
 async function extraerPdf(buf: Buffer): Promise<PdfExtraido> {
   // Carga diferida: pdf-parse arrastra pdfjs (pesado). Solo se carga al analizar
   // un trabajo, no al arrancar el servidor.
   const { PDFParse } = await import('pdf-parse');
-  const parser = new PDFParse({ data: new Uint8Array(buf) });
-  const r: any = await parser.getText();
-  const pages = ((r.pages ?? []) as any[]).map((p) => ({ num: p.num ?? 0, text: String(p.text ?? '') }));
-  return { paginas: r.total ?? pages.length, textoCompleto: String(r.text ?? ''), pages };
+  try {
+    const parser = new PDFParse({ data: new Uint8Array(buf) });
+    const r: any = await parser.getText();
+    const pages = ((r.pages ?? []) as any[]).map((p) => ({ num: p.num ?? 0, text: String(p.text ?? '') }));
+    return { paginas: r.total ?? pages.length, textoCompleto: String(r.text ?? ''), pages };
+  } catch (e: any) {
+    throw new Error(`PDF_ILEGIBLE: el Business Plan no se pudo abrir como PDF (${e?.message ?? 'archivo dañado'}).`);
+  }
 }
 
-// --- 7.2 Quick screen (compuertas determinísticas, R2) --------------------
-export async function quickScreen(paginas: number, textoBp: string, modeloXlsx: Buffer): Promise<QuickScreen> {
-  const r: QuickScreen = {
-    entrega_completa: true, paginas, paginas_ok: paginas <= 25, toc: false,
-    declaracion_ia: false, formulas_visibles: false, balance_cuadra: null, compuertas_bloqueantes: [],
-  };
-  r.toc = /tabla de contenido|contenido|índice/i.test(textoBp.slice(0, 6000));
-  r.declaracion_ia = /declaraci[oó]n de uso de (ia|inteligencia artificial)/i.test(textoBp);
-
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(modeloXlsx as any);
-  let nFormulas = 0, nValores = 0;
-  wb.eachSheet((ws) => ws.eachRow((row) => row.eachCell((c) => {
-    if ((c as any).formula) nFormulas++; else if (typeof c.value === 'number') nValores++;
-  })));
-  r.formulas_visibles = nFormulas > 20 && nFormulas / Math.max(1, nFormulas + nValores) > 0.15;
-
-  // Balance: Activo − (Pasivo + Patrimonio) = 0 (CN-I-078).
-  const hoja = wb.worksheets.find((w) => /balance|situaci[oó]n financiera/i.test(w.name));
-  if (hoja) {
-    const filaDe = (re: RegExp): number | null => {
-      let n: number | null = null;
-      hoja.eachRow((row, i) => { if (n == null && re.test(String(row.getCell(1).value ?? ''))) n = i; });
-      return n;
-    };
-    const rActivo = filaDe(/total activo/i);
-    const rPyp = filaDe(/pasivo\s*(y|\+|más)\s*patrimonio|total pasivo y patrimonio/i);
-    if (rActivo && rPyp) {
-      // Resuelve el valor de una celda evaluando fórmulas simples (SUM/±) cuando
-      // el archivo no trae el resultado cacheado (modelos generados por librería).
-      const val = (addrCol: number, addrRow: number, depth = 0): number => {
-        if (depth > 20) return NaN;
-        const v: any = hoja.getRow(addrRow).getCell(addrCol).value;
-        if (v == null) return NaN;
-        if (typeof v === 'number') return v;
-        if (typeof v === 'object') {
-          if (v.result != null) return Number(v.result);
-          if (v.formula) return evalFormula(hoja, v.formula, depth + 1);
-        }
-        return Number(v);
-      };
-      const evalFormula = (ws: ExcelJS.Worksheet, f: string, depth: number): number => {
-        let e = f.replace(/SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)/gi, (_m, c1, r1, _c2, r2) => {
-          const col = colNum(c1); let s = 0;
-          for (let rr = Number(r1); rr <= Number(r2); rr++) { const x = val(col, rr, depth + 1); if (!isNaN(x)) s += x; }
-          return String(s);
-        });
-        e = e.replace(/([A-Z]+)(\d+)/g, (_m, c, rr) => String(val(colNum(c), Number(rr), depth + 1)));
-        if (!/^[-+*/(). \d]+$/.test(e)) return NaN;
-        try { return Function(`"use strict";return (${e})`)() as number; } catch { return NaN; }
-      };
-      // Comparar en cada columna con datos (2..N).
-      let iguales: boolean | null = null;
-      for (let c = 2; c <= 12; c++) {
-        const a = val(c, rActivo); const p = val(c, rPyp);
-        if (isNaN(a) || isNaN(p)) continue;
-        const ok = Math.abs(a - p) < 1;
-        iguales = iguales == null ? ok : iguales && ok;
-      }
-      r.balance_cuadra = iguales;
-    }
+async function abrirModelo(buf: Buffer): Promise<ExcelJS.Workbook> {
+  try {
+    return await cargarXlsx(buf);
+  } catch (e: any) {
+    throw new Error(`MODELO_ILEGIBLE: el modelo financiero no se pudo abrir como Excel .xlsx (${e?.message ?? 'archivo dañado'}).`);
   }
-
-  if (!r.toc) r.compuertas_bloqueantes.push('Sin tabla de contenido');
-  if (!r.formulas_visibles) r.compuertas_bloqueantes.push('Modelo financiero sin fórmulas visibles / no verificable');
-  return r;
 }
 
 // --- 7.3 Extracción (LEER, R4): paquetes por trait ------------------------
@@ -117,6 +53,13 @@ const ANCLAS: Record<number, RegExp | null> = {
   6: /secci[oó]n 3|(^|\D)3\.[123]|canvas|concepto del negocio|oferta de valor/i,
 };
 
+// Número de columna → letras de Excel (1=A, 27=AA).
+function colLetra(n: number): string {
+  let s = '';
+  for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s;
+  return s;
+}
+
 function extraerExcelTexto(wb: ExcelJS.Workbook): string {
   const partes: string[] = [];
   for (const ws of wb.worksheets) {
@@ -127,7 +70,7 @@ function extraerExcelTexto(wb: ExcelJS.Workbook): string {
       row.eachCell((c, col) => {
         const v = (c as any).formula ? c.result ?? c.value : c.value;
         const txt = v == null ? '' : String(typeof v === 'object' ? (v as any).result ?? '' : v).trim();
-        if (txt) celdas.push(`${ws.name}!${String.fromCharCode(64 + col)}${i}=${txt}`);
+        if (txt) celdas.push(`${ws.name}!${colLetra(col)}${i}=${txt}`);
       });
       if (celdas.length) filas.push(celdas.join('  '));
     });
@@ -156,7 +99,7 @@ function paquetesPorTrait(pages: Array<{ num: number; text: string }>, traits: T
 // --- 7.5 Verificación R1 (candado de citas) -------------------------------
 const norm = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').toLowerCase().trim();
 
-export function verificarR1(resultado: ResultadoJuicio, textoCompleto: string, extractoExcel: string): string[] {
+export function verificarR1(resultado: ResultadoNormalizado, textoCompleto: string, extractoExcel: string): string[] {
   const fuente = norm(textoCompleto + ' ' + extractoExcel);
   const rechazados: string[] = [];
   for (const t of resultado.traits ?? []) {
@@ -172,11 +115,35 @@ export function verificarR1(resultado: ResultadoJuicio, textoCompleto: string, e
 // --- Orquestación ---------------------------------------------------------
 export interface AnalisisResultado {
   quick: QuickScreen;
-  resultado: ResultadoJuicio | null; // null si una compuerta bloqueó
+  resultado: ResultadoNormalizado | null; // null si una compuerta bloqueó
   rechazados_r1: string[];
   version_cerebro: string;
   bp_pdf_hash: string;
   modelo_xlsx_hash: string;
+}
+
+const pedirTraitsFaltantes = (faltan: number[]) =>
+  `CORRECCIÓN: la respuesta anterior no traía ${faltan.length === 1 ? 'el trait' : 'los traits'} ${faltan.join(', ')}. ` +
+  'Entregue EXACTAMENTE seis elementos en "traits", uno por cada trait del 1 al 6, sin repetir ninguno.';
+
+/**
+ * Juicio de la IA ya normalizado (resultado.ts): una línea por trait, total =
+ * suma, on_standard por el corte. Si falta algún trait se le pide una vez más
+ * nombrando los que faltan; si sigue faltando, se rechaza: no se inventa un
+ * puntaje ni se guarda una sugerencia incompleta.
+ */
+async function juzgarNormalizado(
+  cerebro: Cerebro, quick: QuickScreen, paquetes: string, excelTexto: string,
+  reintentoCitas: string[] | undefined, opts: OpcionesJuicio,
+): Promise<ResultadoNormalizado> {
+  const primero = normalizarResultado(await juzgar(cerebro, quick, paquetes, excelTexto, reintentoCitas, opts));
+  if (!primero.faltantes.length) return primero.resultado;
+  const instruccionExtra = [opts.instruccionExtra, pedirTraitsFaltantes(primero.faltantes)].filter(Boolean).join('\n\n');
+  const segundo = normalizarResultado(await juzgar(cerebro, quick, paquetes, excelTexto, reintentoCitas, { ...opts, instruccionExtra }));
+  if (segundo.faltantes.length) {
+    throw new Error(`IA_RESPUESTA_INCOMPLETA: la IA no calificó ${segundo.faltantes.length === 1 ? 'el trait' : 'los traits'} ${segundo.faltantes.join(', ')} ni al segundo intento. Vuelva a analizar el trabajo.`);
+  }
+  return segundo.resultado;
 }
 
 // Corre el pipeline sobre buffers (usado por el endpoint y por el test de fixtures).
@@ -185,8 +152,9 @@ export async function analizarBuffers(bpPdf: Buffer, modeloXlsx: Buffer, opts: O
   const bp_pdf_hash = hashArchivo(bpPdf);
   const modelo_xlsx_hash = hashArchivo(modeloXlsx);
 
-  const pdf = await extraerPdf(bpPdf);
-  const quick = await quickScreen(pdf.paginas, pdf.textoCompleto, modeloXlsx);
+  // El libro se abre UNA vez (cargarXlsx también abre los .xlsx con prefijo x:).
+  const [pdf, wb] = await Promise.all([extraerPdf(bpPdf), abrirModelo(modeloXlsx)]);
+  const quick = quickScreen(pdf, wb);
 
   // Compuerta bloqueante → no se califica (§7.2).
   if (quick.compuertas_bloqueantes.length) {
@@ -194,19 +162,18 @@ export async function analizarBuffers(bpPdf: Buffer, modeloXlsx: Buffer, opts: O
   }
 
   const { data: traits } = await supabaseAdmin.from('criterio').select('id, nombre_en, fuente_ia').order('id');
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(modeloXlsx as any);
   const excelTexto = extraerExcelTexto(wb);
   const paquetes = paquetesPorTrait(pdf.pages, (traits ?? []) as Trait[], excelTexto);
 
-  let resultado = await juzgar(cerebro, quick, paquetes, excelTexto, undefined, opts);
+  let resultado = await juzgarNormalizado(cerebro, quick, paquetes, excelTexto, undefined, opts);
   // 7.5 R1 + rehacer una vez los ítems no verificados.
   let rechazados = verificarR1(resultado, pdf.textoCompleto, excelTexto);
   if (rechazados.length) {
     try {
-      resultado = await juzgar(cerebro, quick, paquetes, excelTexto, rechazados, opts);
+      const rehecho = await juzgarNormalizado(cerebro, quick, paquetes, excelTexto, rechazados, opts);
+      resultado = rehecho;
       rechazados = verificarR1(resultado, pdf.textoCompleto, excelTexto);
-    } catch { /* si el reintento falla, se conserva el primer resultado y sus rechazos */ }
+    } catch { /* si el reintento falla o llega incompleto, se conserva el primer resultado y sus rechazos */ }
   }
   // R6: los ítems que sigan rechazados se marcan confianza baja y sin evidencia (jamás mostrar cita no verificada).
   if (rechazados.length && resultado.traits) {
@@ -248,7 +215,10 @@ export async function analizarProyecto(
       .eq('proyecto_plataforma_id', proyectoId).eq('estado', 'sugerencia')
       .eq('bp_pdf_hash', hashArchivo(bpPdf)).eq('modelo_xlsx_hash', hashArchivo(modeloXlsx))
       .order('creado_en', { ascending: false }).limit(1).maybeSingle();
-    if (vigente && (vigente as any).version_cerebro === (await cargarCerebro()).version) {
+    // Y mismas reglas de compuertas: un análisis anterior a VERSION_QUICK_SCREEN
+    // pudo bloquearse por una compuerta falsa o guardar un balance mal calculado.
+    if (vigente && (vigente as any).version_cerebro === (await cargarCerebro()).version
+      && (vigente as any).quick_screen?.version === VERSION_QUICK_SCREEN) {
       const v = vigente as any;
       return { analisis_id: v.id, quick: v.quick_screen, bloqueado: !v.resultado?.traits, reutilizado: true };
     }

@@ -46,6 +46,46 @@ function celda(v: unknown): string {
   return String(v);
 }
 
+// AACSB Table 5-1: columnas fijas y en inglés, en el orden del formato AACSB
+// (pedido de JMV, 04/12/2026). Cada una sale de su columna de aacsb_tabla.
+const COLUMNAS_TABLA_5_1: Array<{ clave: string; titulo: string }> = [
+  { clave: 'id', titulo: 'ID' },
+  { clave: 'tipo_medida', titulo: 'Measure (Direct/Indirect)' },
+  { clave: 'competencia', titulo: 'Competency Goal / LO' },
+  { clave: 'target', titulo: 'Target' },
+  { clave: 'how_assessed', titulo: 'Form of Measure' },
+  { clave: 'where_assessed', titulo: 'Where Assessed' },
+  { clave: 'when_assessed', titulo: 'When Assessed' },
+  { clave: 'resultados', titulo: 'Data Results' },
+  { clave: 'anio', titulo: 'Year' },
+];
+
+function TablaAacsb({ filas }: { filas: Record<string, unknown>[] }) {
+  if (!filas || filas.length === 0) return <p className="text-inalde-gray text-sm">No direct measures recorded yet.</p>;
+  return (
+    <div className="overflow-auto max-h-[72vh]">
+      <table className="w-full border-collapse bg-white">
+        <thead>
+          <tr className="bg-inalde-text text-white">
+            {COLUMNAS_TABLA_5_1.map((c) => (
+              <th key={c.clave} scope="col" className="text-left font-primary font-bold text-[0.68rem] tracking-widest uppercase px-3 py-2.5 whitespace-nowrap">{c.titulo}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {filas.map((f, i) => (
+            <tr key={String(f.id ?? i)} className="border-b border-inalde-gray-light align-top">
+              {COLUMNAS_TABLA_5_1.map((c) => (
+                <td key={c.clave} className="px-3 py-2.5 text-[0.8rem] text-inalde-gray">{celda(f[c.clave])}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 // Tabla genérica que arma sus columnas a partir de las claves del primer objeto.
 function TablaDinamica({ filas, vacio }: { filas: Record<string, unknown>[]; vacio: string }) {
   if (!filas || filas.length === 0) {
@@ -219,11 +259,11 @@ export default function AolExport() {
 
       {data && !loading && (
         <div className="space-y-8">
-          {/* Tabla 5-1 AACSB — histórico de medidas directas */}
+          {/* AACSB Table 5-1 — histórico de medidas directas */}
           <section className="card-inalde">
-            <h2 className="font-primary font-bold text-lg text-inalde-text mb-1">Tabla 5-1 AACSB</h2>
+            <h2 className="font-primary font-bold text-lg text-inalde-text mb-1">AACSB Table 5-1</h2>
             <p className="text-[12px] text-inalde-gray mb-4">Histórico de medidas directas del competency goal.</p>
-            <TablaDinamica filas={data.aacsb} vacio="Sin medidas directas registradas." />
+            <TablaAacsb filas={data.aacsb} />
           </section>
 
           {/* Registro histórico acumulado — conclusiones de ciclo */}
